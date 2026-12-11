@@ -1,6 +1,8 @@
 # Canon firmware files (Canon's copyright, not ours to publish)
 firmware/
 
+private/
+
 # photos: test RAWs and developed rolls
 Pic Test/
 out/
