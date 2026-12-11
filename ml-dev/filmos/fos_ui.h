@@ -8,16 +8,22 @@
 
 /* ---------------------------------------------------------------- style */
 
-#define C_BG        FC(RAMP_GRAY, 11)
-#define C_PANEL     FC(RAMP_GRAY, 21)
-#define C_PANEL_HI  FC(RAMP_GRAY, 32)
-#define C_LINE      FC(RAMP_GRAY, 40)
-#define C_TEXT      FC(RAMP_GRAY, 240)
-#define C_TEXT2     FC(RAMP_GRAY, 170)
-#define C_TEXT3     FC(RAMP_GRAY, 112)
-#define C_ACCENT    FC(RAMP_AMBER, 186)
-#define C_ACCENT2   FC(RAMP_AMBER, 120)
-#define C_RED       FC(RAMP_RED, 150)
+extern int ui_light;
+extern int ui_theme_ramp;
+int ui_colour_ramp(int theme);
+void ui_read_appearance(void);
+#define UI_GRAY(level) FC(RAMP_GRAY, ui_light ? 255 - (level) : (level))
+#define UI_ACCENT(level) FC(ui_theme_ramp, level)
+#define C_BG        UI_GRAY(11)
+#define C_PANEL     UI_GRAY(21)
+#define C_PANEL_HI  UI_GRAY(32)
+#define C_LINE      UI_GRAY(58)
+#define C_TEXT      UI_GRAY(240)
+#define C_TEXT2     UI_GRAY(195)
+#define C_TEXT3     UI_GRAY(158)
+#define C_ACCENT    UI_ACCENT(ui_light ? 75 : 207)
+#define C_ACCENT2   UI_ACCENT(ui_light ? 85 : 192)
+#define C_RED       FC(RAMP_RED, ui_light ? 106 : 205)
 
 #define STATUS_H    36
 #define HINTS_Y     444
@@ -31,7 +37,8 @@ extern struct fos_roll ui_roll;
 
 /* film mode (System > Film mode): Realistic rewinds a roll before it can be developed, like a film
  * camera; Basic just finishes it (the same in the roll's log), with no rewind to explain */
-#define ui_realistic() (fos_port_get(FS_MODE) == 1)
+#define ui_realistic() (fos_port_get(FS_MODE) == FOS_REALISTIC)
+#define ui_digital() (fos_port_get(FS_MODE) == FOS_DIGITAL)
 
 /* set when something else drew over the canvas (the shutter, a screen
  * change): screens that redraw only what moved must redraw it all */

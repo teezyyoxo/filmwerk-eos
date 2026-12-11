@@ -71,6 +71,10 @@ the frame will get: with a slow film, or an adapted lens stopped down, it can be
 *Settings → Exposure simulation* and LiveView stays bright enough to focus, whatever the exposure.
 (Not on the 600D, 1100D and 1300D: Magic Lantern can't set it there.)
 
+### 0.3.0 test build for the EOS 60D
+
+On firmware 1.1.1, the menus, Live View overlay and rear shooting display each have their own light/dark and theme settings. The shooting displays also have independent fonts. Digital mode keeps your stock loaded across batches. See the [60D guide](docs/60D-DIGITAL.md) and [changelog](CHANGELOG.md#030-60d-test-build).
+
 ### New in 0.2
 
 **0.2.5** draws the grain as Darkrooms does, each film stock in its own clumps, so prints won't match the ones
@@ -137,7 +141,7 @@ asks, and remembers) or in *Settings → Print size*:
   Your RAWs stay on the card, so **[Darkrooms](#develop-on-your-computer-darkrooms)** can also develop
   any roll you've shot at full size.
 
-### Basic or Realistic
+### Film modes
 
 <table>
 <tr>
@@ -153,6 +157,8 @@ asks, and remembers) or in *Settings → Print size*:
 - **Basic:** shoot, then develop. Stop early with *Finish roll* on the roll's page (the first row of Home).
 - **Realistic:** like a real film camera. Rewind the roll before it can be developed.
 - Either way the roll is the same on the card, so Darkrooms reads both.
+
+On the **EOS 60D with Canon firmware 1.1.1**, choose **Digital** to keep shooting the selected stock and develop from the Darkroom whenever you choose. The camera groups frames into batches of up to 36 and keeps the original RAWs. [Digital mode and recovery](docs/60D-DIGITAL.md)
 
 ### On a DSLR: a top plate
 

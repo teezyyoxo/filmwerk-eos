@@ -143,10 +143,41 @@ static int plain_lv(int x, int y)
 {
     int dx = (x - 360) * 2 / 3, dy = y - 40;
     int d2 = (dx * dx + dy * dy) >> 6;                  /* soft pool of light */
-    return LV12(9) + (d2 < 2400 ? (2400 - d2) * LV12(9) / 2400 : 0);
+    int lv = LV12(9) + (d2 < 2400 ? (2400 - d2) * LV12(9) / 2400 : 0);
+    return ui_light ? LV_MAX - lv : lv;
 }
 
 static uint8_t *buf_plain;          /* the backdrop, worked out once a session */
+
+uint8_t fos_overlay_rgb[FOS_FIXED_N][3];
+int ui_light, ui_theme_ramp = RAMP_AMBER;
+
+int ui_colour_ramp(int theme)
+{
+    static const int ramps[] = { RAMP_AMBER, RAMP_BLUE, RAMP_GREEN, RAMP_VIOLET, RAMP_ORANGE, RAMP_GRAY };
+    return ramps[fos_clamp(theme, 0, FOS_THEME_COUNT - 1)];
+}
+
+void ui_read_appearance(void)
+{
+    int light = fos_port_get(FS_LIGHT) == 1;
+    if (light != ui_light && buf_plain)
+    {
+        fos_port_free(buf_plain);
+        buf_plain = 0;
+    }
+    ui_light = light;
+    ui_theme_ramp = ui_colour_ramp(fos_port_get(FS_THEME));
+    for (int i = 0; i < FOS_FIXED_N; i++)
+        for (int c = 0; c < 3; c++)
+            fos_overlay_rgb[i][c] = light ? 255 - fos_fixed_rgb[i][c] : fos_fixed_rgb[i][c];
+    for (int i = PX_AMBER; i <= PX_RED; i++)
+    {
+        uint32_t rgb = fos_pal[fos_ix(i == PX_RED ? C_RED : i == PX_AMBER ? C_ACCENT : C_ACCENT2)];
+        for (int c = 0; c < 3; c++)
+            fos_overlay_rgb[i - FOS_FIXED_BASE][c] = rgb >> (16 - 8*c);
+    }
+}
 
 void ui_bg_plain()
 {
@@ -199,8 +230,8 @@ int ui_battery(int rx, int y)
     if (pct < 0) return 0;
     fcol c = pct <= 10 ? C_RED : pct <= 30 ? C_ACCENT : C_TEXT2;
     int x = rx - 25;
-    fos_rrect_line(cv, x, y, 22, 12, 3, 1, FC(RAMP_GRAY, 120), OPAQUE);
-    fos_fill(cv, x + 22, y + 4, 2, 4, FC(RAMP_GRAY, 120));
+    fos_rrect_line(cv, x, y, 22, 12, 3, 1, UI_GRAY(120), OPAQUE);
+    fos_fill(cv, x + 22, y + 4, 2, 4, UI_GRAY(120));
     int w = pct <= 0 ? 0 : 2 + pct * 16 / 100;
     if (w) fos_rrect(cv, x + 2, y + 2, w, 8, 1, c, OPAQUE);
     int used = 25;
@@ -240,13 +271,15 @@ void ui_status_bar(const char *title)
     if (ui_roll.loaded)
     {
         int left = ui_roll.exposures - ui_roll.shot;
-        if (left > 0)
+        if (ui_digital())
+            snprintf(buf, sizeof(buf), "%s  DIGITAL", fos_films[ui_roll.film].name);
+        else if (left > 0)
             snprintf(buf, sizeof(buf), "%s  %d/%d", fos_films[ui_roll.film].name, ui_roll.shot, ui_roll.exposures);
         else
             snprintf(buf, sizeof(buf), "%s  END OF ROLL", fos_films[ui_roll.film].name);
         int w = fos_text_w(&fos_font_xs, buf, 16);
         fos_rrect(cv, rx - w - 24, 9, w + 24, 20, 10, C_PANEL, OPAQUE);
-        fos_disc(cv, (rx - w - 14) * 256, 19 * 256, 3 * 256, left > 0 ? C_ACCENT : C_RED, OPAQUE);
+        fos_disc(cv, (rx - w - 14) * 256, 19 * 256, 3 * 256, ui_digital() || left > 0 ? C_ACCENT : C_RED, OPAQUE);
         fos_text(cv, &fos_font_xs, rx - w - 6, y - 1, buf, C_TEXT2, OPAQUE, 16);
     }
 }
@@ -258,14 +291,14 @@ int ui_keycap(int x, int base, const char *key)
     if (key[0] == '<' || key[0] == '^')
     {
         w = key[1] ? 34 : 22;
-        fos_rrect_line(cv, x, base - 15, w, 20, 6, 1, FC(RAMP_GRAY, 90), OPAQUE);
+        fos_rrect_line(cv, x, base - 15, w, 20, 6, 1, UI_GRAY(90), OPAQUE);
         int vert = key[0] == '^';
         fos_tri(cv, x + 11, base - 5, 7, vert ? 3 : 2, C_TEXT2, OPAQUE);
         if (key[1]) fos_tri(cv, x + 23, base - 5, 7, vert ? 1 : 0, C_TEXT2, OPAQUE);
         return w;
     }
     w = fos_text_w(&fos_font_xs, key, 16) + 14;
-    fos_rrect_line(cv, x, base - 15, w, 20, 6, 1, FC(RAMP_GRAY, 90), OPAQUE);
+    fos_rrect_line(cv, x, base - 15, w, 20, 6, 1, UI_GRAY(90), OPAQUE);
     fos_text(cv, &fos_font_xs, x + 7, base - 1, key, C_TEXT2, OPAQUE, 16);
     return w;
 }
@@ -315,7 +348,7 @@ void ui_dots(int x, int y, int n, int filled, fcol on)
         if (i < filled)
             fos_rrect(cv, x + i * 13, y, 10, 4, 2, on, OPAQUE);
         else
-            fos_rrect(cv, x + i * 13, y, 10, 4, 2, FC(RAMP_GRAY, 46), OPAQUE);
+            fos_rrect(cv, x + i * 13, y, 10, 4, 2, UI_GRAY(46), OPAQUE);
     }
 }
 
@@ -338,8 +371,8 @@ static void toast_draw()
     int a = (int) (k * 256);
     int w = fos_text_w(&fos_font_sm, toast_msg, 0) + 36;
     int y = HINTS_Y - 38 + (int) ((1 - ease_out(in)) * 10);
-    fos_rrect(cv, 360 - w / 2, y, w, 32, 16, FC(RAMP_GRAY, 34), a);
-    fos_rrect_line(cv, 360 - w / 2, y, w, 32, 16, 1, FC(RAMP_GRAY, 58), a);
+    fos_rrect(cv, 360 - w / 2, y, w, 32, 16, UI_GRAY(34), a);
+    fos_rrect_line(cv, 360 - w / 2, y, w, 32, 16, 1, UI_GRAY(58), a);
     fos_text_c(cv, &fos_font_sm, 360, y + 21, toast_msg, C_TEXT, a, 0);
 }
 
@@ -354,8 +387,8 @@ void ui_sheet3(float s, const char *title, const char *body, const char *yes, co
     int sh = 150;
     int y = FOS_H - (int) (sh * ease_out(s)) + 6;
     fos_scale_levels(cv, 0, 0, FOS_W, y + 18, (int) (256 - s * 130));      /* what shows above it */
-    fos_rrect(cv, 12, y, FOS_W - 24, sh + 20, 18, FC(RAMP_GRAY, 24), OPAQUE);
-    fos_rrect_line(cv, 12, y, FOS_W - 24, sh + 20, 18, 1, FC(RAMP_GRAY, 48), OPAQUE);
+    fos_rrect(cv, 12, y, FOS_W - 24, sh + 20, 18, UI_GRAY(24), OPAQUE);
+    fos_rrect_line(cv, 12, y, FOS_W - 24, sh + 20, 18, 1, UI_GRAY(48), OPAQUE);
     fos_text(cv, &fos_font_lg, 40, y + 44, title, C_TEXT, OPAQUE, 0);
     fos_text(cv, &fos_font_sm, 40, y + 74, body, C_TEXT2, OPAQUE, 0);
     int base = y + 118;
@@ -532,8 +565,8 @@ void ui_aperture(int cx, int cy, int R, int open, int angle)
 static void boot_draw(int t)
 {
     if (t <= 40)
-        memset(ui_bg, fos_ix(FC(RAMP_GRAY, 6)), FOS_W * FOS_H);
-    fos_fill(cv, 0, 0, FOS_W, FOS_H, FC(RAMP_GRAY, 6));
+        memset(ui_bg, fos_ix(UI_GRAY(6)), FOS_W * FOS_H);
+    fos_fill(cv, 0, 0, FOS_W, FOS_H, UI_GRAY(6));
     float k = clampf((t - 150) / 900.0f, 0, 1);
     float e = ease_out(k);
     int open = (int) (60 + e * 2200);
@@ -753,6 +786,7 @@ void fos_ui_run(int open)
     int t_open = fos_port_ms();
     if (!ui_alloc())
         return;
+    ui_read_appearance();
     fos_port_roll(&ui_roll);
     quit = 0;
     leaving = 0;

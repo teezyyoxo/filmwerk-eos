@@ -83,6 +83,7 @@ struct fos_print
 /* while a photograph is up, the overlay draws with these */
 enum { PX_BLACK = FOS_FIXED_BASE, PX_PANEL, PX_G1, PX_G2, PX_G3, PX_G4, PX_G5, PX_WHITE,
        PX_AMBER, PX_AMBER2, PX_RED, PX_LINE, PX_DIM, PX_SPARE };
+extern uint8_t fos_overlay_rgb[FOS_FIXED_N][3];
 extern const uint8_t fos_fixed_rgb[FOS_FIXED_N][3];
 
 /* A print is an 8-bit BMP, so it also opens on a PC: the file and info
@@ -190,6 +191,7 @@ struct fos_lab_roll
     int developed;              /* frames with a print */
     int sheet;                  /* its contact sheet is there */
     int jpegs;                  /* JPEGs in its folder in DCIM */
+    int digital;                /* Digital batch: keep its source files */
     int in_camera;              /* still loaded: rewind it before developing */
     char loaded[17];            /* "2026-10-22 17:45" */
     char last[17];              /* its last frame */
@@ -205,7 +207,7 @@ struct fos_lab_frame
     char fstop[6];
 };
 
-int  fos_lab_scan(struct fos_lab_roll *rolls, int max);                 /* newest first; how many */
+int  fos_lab_scan(struct fos_lab_roll *rolls, int max, int *page, int *pages);                 /* newest first; how many */
 int  fos_lab_frames(int roll, struct fos_lab_frame *frames, int max);   /* frame order; how many */
 void fos_lab_print_path(char *buf, int size, int roll, int frame);      /* frame 0: the contact sheet */
 void fos_lab_zoom_path(char *buf, int size, int roll, int frame);       /* the frame's zoom file, beside its print */
@@ -219,6 +221,6 @@ int  fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
  * its folder in DCIM), and with whole also the frames its logs list and
  * the logs. frames: room for FOS_MAX_FRAMES to work in. Returns how many
  * files or folders couldn't be removed; -1 for the roll in the camera */
-int  fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames);
+int  fos_lab_delete(const struct fos_lab_roll *batch, int whole, struct fos_lab_frame *frames);
 
 #endif

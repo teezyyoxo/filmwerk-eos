@@ -4,6 +4,15 @@ The camera side, version by version. The files for each are in the
 [releases](https://github.com/HNGSeries/mfilm-canon-film-simulation/releases); Darkrooms has
 [its own](https://github.com/HNGSeries/Darkrooms-app/releases). [ภาษาไทย](CHANGELOG.th.md)
 
+## 0.3.0 (60D test build)
+
+- Set Light or Dark separately for M-Film menus, the Live View overlay and the rear shooting display. On upgrade, both shooting displays start with the previous appearance.
+- Violet, Sunset and Silver join the Classic, Ocean and Forest colour themes. Choose a theme for each screen or restore the original colours and fonts from Settings. Each shooting display has its own readout font, including Dot matrix and Barlow Compact.
+- In Advanced settings, choose **Start screen → Direct to camera** to skip the startup animation, shelf and menu transition. Canon can still show its own screen before the module loads.
+- On the EOS 60D with Canon firmware 1.1.1, Digital mode keeps shooting across 36-frame batches, resumes the selected stock and batch after restart, and shows a frame counter such as `12/∞`. Batches can be developed from the Darkroom.
+
+The previous build’s light and dark rear screens and ∞ counter were photographed on a 60D. Mixed appearance settings after a cold start and the duration of Canon’s startup screen still need hardware validation.
+
 ## 0.2.5
 
 - **A zip is named for its camera, firmware and version**: `mfilm-eosm-202-0.2.5.zip` for an EOS M on firmware

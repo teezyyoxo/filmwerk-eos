@@ -215,7 +215,7 @@ static int stage_lv(int x, int y)
     /* the seam between backdrop and floor, very soft */
     if (y >= FLOOR_Y - 6 && y < FLOOR_Y + 2)
         lv = lv * (256 - (4 - ABS(y - (FLOOR_Y - 2))) * 10) / 256;
-    return lv;
+    return ui_light ? LV_MAX - lv : lv;
 }
 
 /* the stage: a backdrop lit from above, a floor, a pool of light in the
@@ -296,7 +296,7 @@ static void contact_shadow(int cx, int y, int rx, int ry, int strength)
 
 void shelf_enter(int arg)
 {
-    exp_sel = fos_clamp(fos_port_get(FS_EXP), 0, FOS_NEXP - 1);
+    exp_sel = ui_digital() ? 0 : fos_clamp(fos_port_get(FS_EXP), 0, FOS_NEXP - 1);
     exp_prev = exp_sel;
     exp_roll.x = 1; exp_roll.v = 0;
     /* the camera's roll, read now: the copy taken when the film OS opened goes stale as soon as a roll
@@ -342,7 +342,7 @@ void shelf_leave()
 
 static int roll_in_progress()
 {
-    return ui_roll.loaded && ui_roll.shot < ui_roll.exposures;
+    return !ui_digital() && ui_roll.loaded && ui_roll.shot < ui_roll.exposures;
 }
 
 static void start_loading()
@@ -352,7 +352,7 @@ static void start_loading()
     asking = 0;
     bake();
     fos_port_set(FS_FILM, list[target]);
-    fos_port_set(FS_EXP, exp_sel);
+    if (!ui_digital()) fos_port_set(FS_EXP, exp_sel);
     /* to the front of the films loaded last */
     unsigned old = (unsigned) fos_port_get(FS_RECENT), now = (unsigned) list[target] + 1;
     for (int k = 0, n = 1; k < FOS_NRECENT && n < FOS_NRECENT; k++, old >>= 8)
@@ -465,7 +465,7 @@ static int sample_update(int dt)
             sm_state = SM_OFF;
             if (sm_have) fos_print_free(&sm_print);
             sm_have = 0;
-            memset(cv->px, fos_ix(FC(RAMP_GRAY, 0)), FOS_W * FOS_H);
+            memset(cv->px, fos_ix(UI_GRAY(0)), FOS_W * FOS_H);
             fos_port_present(cv->px, FOS_W, 0, FOS_H);
             fos_port_palette();
             pos.x = target; pos.v = 0;
@@ -486,7 +486,7 @@ static void sample_draw()
 {
     if (sm_state == SM_WAIT)
     {
-        memset(cv->px, fos_ix(FC(RAMP_GRAY, 0)), FOS_W * FOS_H);
+        memset(cv->px, fos_ix(UI_GRAY(0)), FOS_W * FOS_H);
         ui_clobbered = 0;
         ui_damage_all();
         sm_black = 1;
@@ -570,6 +570,7 @@ void shelf_key(int k)
             break;
         }
         case FK_INFO:
+            if (ui_digital()) break;
             exp_prev = exp_sel;
             exp_sel = (exp_sel + (k == FK_UP ? FOS_NEXP - 1 : 1)) % FOS_NEXP;
             exp_roll.x = 0; exp_roll.v = 0;
@@ -690,8 +691,8 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
             int a = (int) (p.light * 1.0f);
             const char *t = "IN CAMERA";
             int tw = fos_text_w(&fos_font_xs, t, 24);
-            fos_rrect(cv, cx - tw / 2 - 10, top - 13, tw + 20, 20, 10, FC(RAMP_AMBER, 186 * a / 256), OPAQUE);
-            fos_text_c(cv, &fos_font_xs, cx, top + 2, t, FC(RAMP_GRAY, 14), OPAQUE, 24);
+            fos_rrect(cv, cx - tw / 2 - 10, top - 13, tw + 20, 20, 10, UI_ACCENT(186 * a / 256), OPAQUE);
+            fos_text_c(cv, &fos_font_xs, cx, top + 2, t, UI_GRAY(14), OPAQUE, 24);
         }
     }
     ui_cans_ms += fos_port_ms() - t0;
@@ -703,12 +704,17 @@ static const char *chip_labels[3] = { "ISO", "PROCESS", "EXP" };
 static const char *chip_widest[3] = { "800", "C-41", "36" };
 static int chip_x[3], chip_w[3], chip_vx[3];
 
+static const char *chip_label(int i)
+{
+    return i == 2 && ui_digital() ? "BATCH SIZE" : chip_labels[i];
+}
+
 static void chips_layout()
 {
     int total = 0;
     for (int i = 0; i < 3; i++)
     {
-        int lw = fos_text_w(&fos_font_xs, chip_labels[i], 24);
+        int lw = fos_text_w(&fos_font_xs, chip_label(i), 24);
         int vw = fos_text_w(&fos_font_mdb, chip_widest[i], 0);
         chip_w[i] = lw + vw + 32;
         total += chip_w[i] + (i ? 10 : 0);
@@ -717,7 +723,7 @@ static void chips_layout()
     for (int i = 0; i < 3; i++)
     {
         chip_x[i] = x;
-        chip_vx[i] = x + 12 + fos_text_w(&fos_font_xs, chip_labels[i], 24) + 8;
+        chip_vx[i] = x + 12 + fos_text_w(&fos_font_xs, chip_label(i), 24) + 8;
         x += chip_w[i] + 10;
     }
 }
@@ -732,7 +738,9 @@ static void draw_static(int alpha)
     struct hint h[] = { { "<>", "Film" }, { "^v", "Shelf" }, { FOS_KEY_INFO, "Exposures" },
                         { "SET", roll_in_progress() ? (ui_realistic() ? "Rewind & load" : "Finish & load") : "Load" }, { "MENU", "Back" },
                         { "PLAY", "Sample" } };
-    if (alpha >= OPAQUE) ui_hints(h, has_samples ? 6 : 5);
+    int nh = has_samples ? 6 : 5;
+    if (ui_digital()) { memmove(h + 2, h + 3, (nh - 3) * sizeof(h[0])); nh--; }
+    if (alpha >= OPAQUE) ui_hints(h, nh);
     /* the shelves, this one lit */
     int tw = -30, recent = fos_port_get(FS_RECENT) != 0;
     for (int k = recent ? 0 : 1; k < NSHELVES; k++) tw += fos_text_w(&fos_font_xs, shelf_name(shelf_order[k]), 64) + 30;
@@ -748,13 +756,13 @@ static void draw_static(int alpha)
     for (int i = 0; i < 3; i++)
     {
         int exp = i == 2;
-        fos_rrect(cv, chip_x[i], CHIPS_Y, chip_w[i], CHIP_H, CHIP_H / 2, exp ? FC(RAMP_GRAY, 24) : FC(RAMP_GRAY, 17), alpha);
-        fos_rrect_line(cv, chip_x[i], CHIPS_Y, chip_w[i], CHIP_H, CHIP_H / 2, 1, exp ? C_ACCENT2 : FC(RAMP_GRAY, 46), alpha);
-        fos_text(cv, &fos_font_xs, chip_x[i] + 12, CHIPS_Y + 18, chip_labels[i], C_TEXT3, alpha, 24);
+        fos_rrect(cv, chip_x[i], CHIPS_Y, chip_w[i], CHIP_H, CHIP_H / 2, exp ? UI_GRAY(24) : UI_GRAY(17), alpha);
+        fos_rrect_line(cv, chip_x[i], CHIPS_Y, chip_w[i], CHIP_H, CHIP_H / 2, 1, exp ? C_ACCENT2 : UI_GRAY(46), alpha);
+        fos_text(cv, &fos_font_xs, chip_x[i] + 12, CHIPS_Y + 18, chip_label(i), C_TEXT3, alpha, 24);
     }
     int n = nlist, x0 = 360 - n * 6;
     for (int i = 0; i < n; i++)
-        fos_disc(cv, (x0 + i * 12 + 6) * 256, DOTS_Y * 256, 2 * 256, FC(RAMP_GRAY, 60), alpha);
+        fos_disc(cv, (x0 + i * 12 + 6) * 256, DOTS_Y * 256, 2 * 256, UI_GRAY(60), alpha);
 }
 
 /* the stage and everything that doesn't move, drawn once; while a roll

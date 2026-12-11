@@ -54,6 +54,7 @@ EXPORT("web_async")   uint8_t *web_async_ptr()
 /* ---------------------------------------------------------------- the camera's state */
 
 static int settings[FS_COUNT] = {
+    [FS_PLATE_BATT] = 1, [FS_PLATE_METER] = 1, [FS_PLATE_STRIP] = 1, [FS_PLATE_HINTS] = 1,
     [FS_HUD] = 1, [FS_LEDS] = 1, [FS_FOCUS] = 1, [FS_WIND] = 0,
     [FS_APKEYS] = 1, [FS_LENS_WIDE] = 6, [FS_FSTOP] = 9,
     [FS_STARTUP] = 2, [FS_PLAYLOCK] = 1, [FS_BOOTANIM] = 1, [FS_DEBUG] = 0, [FS_MODE] = 0,
@@ -122,7 +123,7 @@ void fos_port_photo(const uint8_t (*p)[3], int n, int k)
     for (int i = 1; i < 255; i++)
     {
         const uint8_t *c = i <= n ? p[i - 1] : i >= FOS_FIXED_BASE && i < FOS_FIXED_BASE + FOS_FIXED_N ?
-                           fos_fixed_rgb[i - FOS_FIXED_BASE] : (const uint8_t *) "\0\0\0";
+                           fos_overlay_rgb[i - FOS_FIXED_BASE] : (const uint8_t *) "\0\0\0";
         uint32_t rgb = (uint32_t) (c[0] * k >> 8) << 16 | (uint32_t) (c[1] * k >> 8) << 8 | (uint32_t) (c[2] * k >> 8);
         pal[i] = settings[FS_SCR_STD] == 1 ? rgb :
             fos_screen_rgb(fos_screen_yuv_rgb(rgb, 235, 0, settings[FS_SCR_SAT], settings[FS_SCR_WARM], settings[FS_SCR_BRIGHT]), 235);
@@ -171,6 +172,7 @@ int fos_port_get(int s)
 {
     if (s == FS_SCR_FLIP && !swivel) return -1;
     if (s == FS_EXPSIM && !expsim) return -1;
+    if (s == FS_PLATE_FONT && !dslr) return -1;
     return s >= 0 && s < FS_COUNT ? settings[s] : 0;
 }
 void fos_port_set(int s, int v)
@@ -305,13 +307,22 @@ static void hud_palette()
 {
     memset(pal, 0, sizeof(pal));
     hud_pal.clear = 0;
-    hud_pal.black = 1;  pal[1] = 0x000000;
-    hud_pal.white = 2;  pal[2] = 0xFFFFFF;
-    hud_pal.red = 3;    pal[3] = 0xFF2A1A;
-    hud_pal.dark_red = 4; pal[4] = 0x5A0E08;
+    int light = settings[dslr && !lv ? FS_PLATE_LIGHT : FS_LV_LIGHT] == 1;
+    int ink = dslr && !lv ? settings[FS_PLATE_INK] : 0;
+    int theme = settings[dslr && !lv ? FS_PLATE_THEME : FS_LV_THEME];
+    hud_pal.black = 1;  pal[1] = light ? 0xffffff : 0;
+    hud_pal.white = 2;  pal[2] = light ? 0 : 0xffffff;
+    hud_pal.red = 3;    pal[3] = light ? 0xa51812 : 0xff5040;
+    if (ink == 3) pal[3] = pal[2];
+    else if (ink == 2 || (!ink && theme == FOS_THEME_OCEAN)) pal[3] = light ? 0x155699 : 0x66ccff;
+    else if (!ink && theme == FOS_THEME_FOREST) pal[3] = light ? 0x195935 : 0x77dd99;
+    else if (!ink && theme == FOS_THEME_VIOLET) pal[3] = light ? 0x662060 : 0xee83ed;
+    else if (!ink && theme == FOS_THEME_SUNSET) pal[3] = light ? 0x904710 : 0xffa65d;
+    else if (!ink && theme == FOS_THEME_SILVER) pal[3] = pal[2];
+    hud_pal.dark_red = 4; pal[4] = pal[3];
     for (int i = 0; i <= 100; i++)
     {
-        int v = i * 255 / 100;
+        int v = (light ? 100 - i : i) * 255 / 100;
         hud_pal.gray[i] = (uint8_t) (5 + i);
         pal[5 + i] = (uint32_t) (v << 16 | v << 8 | v);
     }
@@ -350,7 +361,12 @@ static void hud_draw(int now)
         h.iso = fos_films[fos_clamp(roll.film, 0, fos_nfilms - 1)].box_iso;
         h.style = fos_clamp(settings[FS_HUD_STYLE], 0, FOS_HUD_STYLES - 1);
         h.flash = now < leds_until;
-        h.batt = settings[FS_HUD_BATT] ? fos_port_battery(&h.batt_exact) : -1;
+        h.roll_number = roll.number;
+        h.readout_font = settings[plate ? FS_PLATE_FONT : FS_LV_FONT];
+        h.hide_meter = !settings[FS_PLATE_METER];
+        h.hide_strip = !settings[FS_PLATE_STRIP];
+        h.hide_hints = !settings[FS_PLATE_HINTS];
+        h.batt = settings[plate ? FS_PLATE_BATT : FS_HUD_BATT] ? fos_port_battery(&h.batt_exact) : -1;
         if (plate) fos_hud_plate(screen, FOS_W, &h, &hud_pal);
         else fos_hud_draw(screen, FOS_W, &h, &hud_pal);
     }
@@ -406,6 +422,7 @@ EXPORT("web_lv") void web_lv(int on)
 {
     if (!dslr || ui_running) return;
     lv = on;
+    hud_palette();
     web_event(EV_LV, lv, 0);
 }
 EXPORT("web_lv_on") int web_lv_on() { return lv; }

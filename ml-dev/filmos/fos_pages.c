@@ -16,7 +16,7 @@ static float absf(float v) { return v < 0 ? -v : v; }
 static void row_highlight(int x, int w, float y, int h)
 {
     int yi = (int) (y + 0.5f);
-    fos_rrect(cv, x, yi, w, h, 12, FC(RAMP_GRAY, 27), OPAQUE);
+    fos_rrect(cv, x, yi, w, h, 12, UI_GRAY(27), OPAQUE);
     fos_rrect(cv, x, yi + 10, 3, h - 20, 1, C_ACCENT, OPAQUE);
 }
 
@@ -53,13 +53,13 @@ static void card_canister_box(int *x0, int *y0, int *x1, int *y1)
  * strip of frames */
 static void film_card()
 {
-    fos_rrect(cv, CARD_X, CARD_Y, CARD_W, CARD_H, 18, FC(RAMP_GRAY, 15), OPAQUE);
+    fos_rrect(cv, CARD_X, CARD_Y, CARD_W, CARD_H, 18, UI_GRAY(15), OPAQUE);
     int cx = CARD_X + CARD_W / 2;
     char b[64];
     if (!ui_roll.loaded)
     {
         /* an empty chamber */
-        fos_rrect_line(cv, cx - 40, CARD_Y + 60, 80, 132, 14, 2, FC(RAMP_GRAY, 48), OPAQUE);
+        fos_rrect_line(cv, cx - 40, CARD_Y + 60, 80, 132, 14, 2, UI_GRAY(48), OPAQUE);
         fos_text_c(cv, &fos_font_lg, cx, CARD_Y + 240, "No film", C_TEXT, OPAQUE, 0);
         fos_text_c(cv, &fos_font_sm, cx, CARD_Y + 266, "Load a roll to start shooting", C_TEXT3, OPAQUE, 0);
         return;
@@ -76,17 +76,19 @@ static void film_card()
     int fw = n > 24 ? 5 : n > 12 ? 7 : 12, gap = 1;
     int sw = n * (fw + gap) - gap;
     int sx = cx - sw / 2, sy = y + 46;
-    fos_rrect(cv, sx - 6, sy - 6, sw + 12, 24, 4, FC(RAMP_GRAY, 8), OPAQUE);
+    fos_rrect(cv, sx - 6, sy - 6, sw + 12, 24, 4, UI_GRAY(8), OPAQUE);
     for (int i = 0; i < n; i++)
-        fos_fill(cv, sx + i * (fw + gap), sy, fw, 12, i < shot ? C_ACCENT2 : FC(RAMP_GRAY, 30));
+        fos_fill(cv, sx + i * (fw + gap), sy, fw, 12, i < shot ? C_ACCENT2 : UI_GRAY(30));
     if (shot < n)
         fos_fill(cv, sx + shot * (fw + gap), sy, fw, 12, C_ACCENT);
     int left = n - shot;
-    if (left > 0)
+    if (ui_digital())
+        snprintf(b, sizeof(b), "%d shot " T_DOT " %d left in batch", shot, left);
+    else if (left > 0)
         snprintf(b, sizeof(b), "%d shot " T_DOT " %d left", shot, left);
     else
         snprintf(b, sizeof(b), ui_realistic() ? "End of roll " T_DOT " rewind to load" : "End of roll " T_DOT " ready to develop");
-    fos_text_c(cv, &fos_font_sm, cx, sy + 36, b, left > 0 ? C_TEXT2 : C_RED, OPAQUE, 0);
+    fos_text_c(cv, &fos_font_sm, cx, sy + 36, b, ui_digital() || left > 0 ? C_TEXT2 : C_RED, OPAQUE, 0);
 }
 
 /* ---------------------------------------------------------------- home */
@@ -117,7 +119,7 @@ static int home_list = 1;           /* ... the list on the right */
 
 static int roll_done()
 {
-    return ui_roll.loaded && ui_roll.shot >= ui_roll.exposures;
+    return !ui_digital() && ui_roll.loaded && ui_roll.shot >= ui_roll.exposures;
 }
 
 static void home_layout(int want)
@@ -167,7 +169,7 @@ static void home_open(int action)
     {
         case HA_LOAD:
         case HA_FILM:     ui_go(SCR_SHELF, 1, GO_PUSH); break;
-        case HA_ROLL:     ui_go(SCR_ROLL, 0, GO_PUSH); break;
+        case HA_ROLL:     ui_go(ui_digital() ? SCR_DARK : SCR_ROLL, 0, GO_PUSH); break;
         case HA_END:      ui_go(SCR_ROLL, 1, GO_PUSH); break;      /* with its question up */
         case HA_DARK:     ui_go(SCR_DARK, 0, GO_PUSH); break;
         case HA_SETTINGS: ui_go(SCR_PAGE, PAGE_SETTINGS, GO_PUSH); break;
@@ -243,6 +245,12 @@ static void home_row(int i, int selected)
             break;
         case HA_ROLL:
             icon = ICON_ROLL;
+            if (ui_digital())
+            {
+                title = fos_films[ui_roll.film].name;
+                snprintf(sub, sizeof(sub), "Digital " T_DOT " batch %03d " T_DOT " %d shot", ui_roll.number, ui_roll.shot);
+                break;
+            }
             snprintf(tb, sizeof(tb), "%s " T_DOT " %d of %d", fos_films[ui_roll.film].name, ui_roll.shot, ui_roll.exposures);
             title = tb;
             snprintf(sub, sizeof(sub), "%d left " T_DOT " the last frames " T_DOT " %s the roll", left, ui_realistic() ? "rewind" : "finish");
@@ -256,7 +264,7 @@ static void home_row(int i, int selected)
         case HA_FILM:
             title = roll_done() ? "Load a new film" : "Change film";
             snprintf(sub, sizeof(sub), "%s", roll_done() ? "This roll waits in the darkroom" :
-                     ui_realistic() ? "Rewinds this roll first" : "Finishes this roll first");
+                     ui_digital() ? "Keeps the previous batch" : ui_realistic() ? "Rewinds this roll first" : "Finishes this roll first");
             break;
         case HA_DARK:
             icon = ICON_PRINTS;
@@ -268,7 +276,7 @@ static void home_row(int i, int selected)
             title = "Settings";
             snprintf(sub, sizeof(sub), "%s viewfinder " T_DOT " %s prints " T_DOT " %s",
                      hud_names[fos_port_get(FS_HUD) ? fos_clamp(fos_port_get(FS_HUD_STYLE), 0, FOS_HUD_STYLES - 1) : FOS_HUD_STYLES],
-                     size_letters[fos_clamp(fos_port_get(FS_SIZE), 0, FOS_SIZES - 1)], ui_realistic() ? "Realistic" : "Basic");
+                     size_letters[fos_clamp(fos_port_get(FS_SIZE), 0, FOS_SIZES - 1)], ui_digital() ? "Digital" : ui_realistic() ? "Realistic" : "Basic");
             break;
     }
     int x = LIST_X + 20;
@@ -285,7 +293,7 @@ static void home_row(int i, int selected)
     ui_icon(icon, x + 14, y + h / 2, selected ? C_ACCENT : C_TEXT3, OPAQUE);
     fos_text(cv, &fos_font_mdb, x + 46, y + 31, title, selected ? C_TEXT : C_TEXT2, OPAQUE, 0);
     fos_text_fit(cv, &fos_font_sm, x + 46, y + 52, sub, C_TEXT3, OPAQUE, 0, FOS_BIG(FOS_W, LIST_X + LIST_W - 36 - (x + 46)));
-    fos_tri(cv, LIST_X + LIST_W - 22, y + h / 2, 8, 0, selected ? C_TEXT2 : FC(RAMP_GRAY, 60), OPAQUE);
+    fos_tri(cv, LIST_X + LIST_W - 22, y + h / 2, 8, 0, selected ? C_TEXT2 : UI_GRAY(60), OPAQUE);
 }
 
 static void home_list_draw()
@@ -346,7 +354,7 @@ enum { IT_TOGGLE, IT_CHOICE, IT_FSTOP, IT_ACTION, IT_INFO, IT_LEVEL, IT_PAGE };
 
 /* the pages: Settings is the few things worth changing, the rest are a step
  * further in */
-enum { PAGE_LENS = PAGE_SETTINGS + 1, PAGE_ADVANCED, PAGE_SCREEN, PAGE_COUNT };
+enum { PAGE_LENS = PAGE_SETTINGS + 1, PAGE_ADVANCED, PAGE_SCREEN, PAGE_PLATE, PAGE_COUNT };
 #define ACT_SCR_RESET 100               /* handled here, not by the port */
 /* the viewfinder as one choice: the HUD's looks, then Off (FS_HUD and FS_HUD_STYLE) */
 #define VS_FINDER     200
@@ -362,10 +370,29 @@ struct item
 };
 
 static const char *const apkey_choices[] = { "Dial in Av", "Up / Down", "Menu only" };
-static const char *const start_choices[] = { "Off", "When no film", "Always" };
-static const char *const mode_choices[] = { "Basic", "Realistic" };
+static const char *const start_choices[] = { "Direct to camera", "When no film", "Always" };
+static const char *const mode_choices[] = { "Basic", "Realistic", "Digital" };
 static const char *const flip_choices[] = { "Auto", "Normal", "Upside down", "Mirrored" };
 static const char *const size_choices[] = { "Small", "Medium", "Large" };
+
+static const char *const light_choices[] = { "Dark", "Light" };
+static const char *const theme_choices[] = { "Classic", "Ocean", "Forest", "Violet", "Sunset", "Silver" };
+static const char *const font_choices[] = { "Seven-segment", "Barlow Condensed", "Dot matrix", "Barlow Compact" };
+static const char *const lv_font_choices[] = { "Seven-segment", "Barlow Semibold", "Dot matrix", "Barlow Compact" };
+static const char *const ink_choices[] = { "Theme", "Red", "Blue", "Neutral" };
+#define ACT_APPEARANCE_RESET 101
+
+static const struct item plate_items[] =
+{
+    { "Display appearance", IT_CHOICE, FS_PLATE_LIGHT, light_choices, 2, "Light or dark when shooting through the optical finder." },
+    { "Display theme", IT_CHOICE, FS_PLATE_THEME, theme_choices, FOS_THEME_COUNT, "Accent colour for the rear shooting display." },
+    { "Readout font", IT_CHOICE, FS_PLATE_FONT, font_choices, FOS_READOUT_FONTS, "Typeface for shutter, aperture and frame." },
+    { "Readout colour", IT_CHOICE, FS_PLATE_INK, ink_choices, 4, "Use the theme accent or choose a shooting display ink." },
+    { "Battery", IT_TOGGLE, FS_PLATE_BATT, 0, 0, "Battery indicator beside the M-Film name." },
+    { "Exposure meter", IT_TOGGLE, FS_PLATE_METER, 0, 0, "Show the exposure scale below the readouts." },
+    { "Frame strip", IT_TOGGLE, FS_PLATE_STRIP, 0, 0, "Show exposed frames and the remaining count." },
+    { "Button hints", IT_TOGGLE, FS_PLATE_HINTS, 0, 0, "Show the Home and Prints shortcuts." },
+};
 
 static const struct item settings_items[] =
 {
@@ -373,10 +400,17 @@ static const struct item settings_items[] =
     { "Exposure simulation", IT_TOGGLE, FS_EXPSIM, 0, 0, "On: LiveView shows the exposure you'll get. Off: bright, to focus a manual lens." },
     { "Print size", IT_CHOICE, FS_SIZE, size_choices, FOS_SIZES, "How big the darkroom develops. Bigger prints zoom in further and take longer." },
     { "Date stamp", IT_TOGGLE, FS_STAMP, 0, 0, "The day it was shot in the corner of each print, like a compact's data back." },
-    { "Film mode", IT_CHOICE, FS_MODE, mode_choices, 2, "Basic: a finished roll goes straight to the darkroom. Realistic: rewind it first." },
+    { "Film mode", IT_CHOICE, FS_MODE, mode_choices, FOS_MODE_COUNT, "Choose how the camera counts frames and when a roll can be developed." },
     { "Manual lens", IT_PAGE, PAGE_LENS, 0, 0, "The aperture of an adapted lens, which the camera can't read." },
     { "Advanced", IT_PAGE, PAGE_ADVANCED, 0, 0, "LEDs, wind lever, start up, screen colour, the debug log." },
     { "Canon menu", IT_ACTION, FA_CANON_MENU, 0, 0, "Leave and open the camera's own menu (format card, RAW...)." },
+    { "Menu appearance", IT_CHOICE, FS_LIGHT, light_choices, 2, "Light or dark for Home, Settings, the shelf and the Darkroom." },
+    { "Live View appearance", IT_CHOICE, FS_LV_LIGHT, light_choices, 2, "Light or dark for the overlay while Live View is on." },
+    { "Live View font", IT_CHOICE, FS_LV_FONT, lv_font_choices, FOS_READOUT_FONTS, "Typeface for the Live View shutter, aperture and frame count." },
+    { "Live View theme", IT_CHOICE, FS_LV_THEME, theme_choices, FOS_THEME_COUNT, "Accent colour for the overlay in Live View." },
+    { "Menu theme", IT_CHOICE, FS_THEME, theme_choices, FOS_THEME_COUNT, "Accent colour for M-Film menus." },
+    { "Shooting display", IT_PAGE, PAGE_PLATE, 0, 0, "Customise the rear display for optical viewfinder shooting." },
+    { "Reset colours and fonts", IT_ACTION, ACT_APPEARANCE_RESET, 0, 0, "Restore Dark, Classic and seven-segment on all three screens." },
     { "About", IT_INFO, -2, 0, 0, FOS_NAME " by HNGSeries " T_DOT " Barlow typeface by Jeremy Tribby (SIL OFL)" },
     { "Support " FOS_NAME, IT_INFO, -3, 0, 0, "Scan the code with your phone to buy the developer a coffee." },
 };
@@ -395,7 +429,7 @@ static const struct item advanced_items[] =
     { "Focusing screen", IT_TOGGLE, FS_FOCUS, 0, 0, "A split-image circle, or the rangefinder's patch (decoration only)." },
     { "Wind lever", IT_TOGGLE, FS_WIND, 0, 0, "After each frame the viewfinder asks for SET, to wind on." },
     { "Battery in the viewfinder", IT_TOGGLE, FS_HUD_BATT, 0, 0, "A small battery beside the readout." },
-    { "Start screen", IT_CHOICE, FS_STARTUP, start_choices, 3, "The film shelf when the camera turns on." },
+    { "Start screen", IT_CHOICE, FS_STARTUP, start_choices, 3, "Direct to camera skips the startup menu and animation." },
     { "Boot animation", IT_TOGGLE, FS_BOOTANIM, 0, 0, "The aperture opening on the name at power on." },
     { "Page fade", IT_TOGGLE, FS_FADE, 0, 0, "A short fade between the shelf, the darkroom and the prints. Off: they change at once." },
     { "Hide Canon's graphics", IT_TOGGLE, FS_CANON_OFF, 0, 0, "Canon's exposure scale and icons stay off the viewfinder. Its focus frame goes too." },
@@ -418,7 +452,7 @@ static const struct item screen_items[] =
 };
 
 #define NITEMS(a) ((int) (sizeof(a) / sizeof((a)[0])))
-#define P_KNOBS   14            /* one per row: more rows than any page has */
+#define P_KNOBS   NITEMS(settings_items)    /* the longest settings page */
 
 static struct { const char *title; const char *sub; const struct item *items; int n; int parent; } pages[PAGE_COUNT] =
 {
@@ -426,6 +460,7 @@ static struct { const char *title; const char *sub; const struct item *items; in
     { "Manual lens", "Aperture for adapted lenses", lens_items, NITEMS(lens_items), PAGE_SETTINGS },
     { "Advanced", "The details, and what you set once", advanced_items, NITEMS(advanced_items), PAGE_SETTINGS },
     { "Screen colour", "Live: the whole film OS changes as you go", screen_items, NITEMS(screen_items), PAGE_ADVANCED },
+    { "Shooting display", "Rear display with LiveView off", plate_items, NITEMS(plate_items), PAGE_SETTINGS },
 };
 
 static int page, page_sel, page_top;
@@ -470,6 +505,8 @@ static void pages_fit()
         {
             if ((src[i].kind == IT_CHOICE || src[i].kind == IT_TOGGLE) && src[i].setting < VS_FINDER
                 && fos_port_get(src[i].setting) < 0) continue;
+            if (src[i].kind == IT_PAGE && src[i].setting == PAGE_PLATE &&
+                fos_port_get(FS_PLATE_FONT) < 0) continue;
             fitted[n++] = src[i];
         }
         pages[p].items = fitted + first;
@@ -516,6 +553,45 @@ static float fstop_open(int index)
     return 0.94f * expf(-0.30f * stops);
 }
 
+static void plate_preview(void)
+{
+#if !defined(CONFIG_EOSM) && !defined(CONFIG_EOSM2)
+    enum { rows = 12, scale = 3 };
+    uint8_t *buf = fos_port_alloc(FOS_W * rows);
+    if (!buf) return;
+    struct fos_hud h = { .lit = 1, .meter = 1, .fstop = 13, .want = 14,
+                         .shutter = "125", .iso = 200, .film = "Gold 200",
+                         .frame = ui_digital() ? 2 : 3, .roll_number = 1, .exposures = 36 };
+    h.digital = ui_digital();
+    h.batt = fos_port_get(FS_PLATE_BATT) ? 82 : -1;
+    h.batt_exact = 1;
+    h.readout_font = fos_port_get(FS_PLATE_FONT);
+    h.hide_strip = !fos_port_get(FS_PLATE_STRIP);
+    h.hide_hints = !fos_port_get(FS_PLATE_HINTS);
+    h.hide_meter = !fos_port_get(FS_PLATE_METER);
+    int light = fos_port_get(FS_PLATE_LIGHT) == 1;
+    struct fos_hud_palette pal = { .black = fos_ix(FC(RAMP_GRAY, light ? 255 : 0)),
+                                   .white = fos_ix(FC(RAMP_GRAY, light ? 0 : 255)) };
+    int ink = fos_port_get(FS_PLATE_INK);
+    int theme_ramp = ui_colour_ramp(fos_port_get(FS_PLATE_THEME));
+    int ramp = ink == 3 ? RAMP_GRAY : ink == 2 ? RAMP_BLUE :
+               ink == 1 || theme_ramp == RAMP_AMBER ? RAMP_RED : theme_ramp;
+    pal.red = pal.dark_red = fos_ix(FC(ramp, light ? 75 : 207));
+    for (int i = 0; i <= 100; i++)
+        pal.gray[i] = fos_ix(FC(RAMP_GRAY, (light ? 100 - i : i) * 255 / 100));
+    for (int y = 0; y < FOS_H; y += rows)
+    {
+        fos_hud_plate_rows(buf, FOS_W, y, rows, &h, &pal);
+        for (int j = 0; j < rows; j += scale)
+        {
+            uint8_t *dst = cv->px + (PV_Y + 52 + (y + j) / scale) * cv->pitch + PV_X + 6;
+            for (int x = 0; x < FOS_W / scale; x++) dst[x] = buf[j * FOS_W + x * scale];
+        }
+    }
+    fos_port_free(buf);
+#endif
+}
+
 static void page_bake()
 {
     ui_bg_plain();
@@ -527,7 +603,8 @@ static void page_bake()
     struct hint hs[] = { { "^v", "Select" }, { "<>", "Adjust" }, { "MENU", "Back" } };
     if (page == PAGE_SCREEN) ui_hints(hs, 3);
     else ui_hints(h, 4);
-    fos_rrect(cv, PV_X, PV_Y, PV_W, PV_H, 16, FC(RAMP_GRAY, 15), OPAQUE);
+    fos_rrect(cv, PV_X, PV_Y, PV_W, PV_H, 16, UI_GRAY(15), OPAQUE);
+    if (page == PAGE_PLATE) plate_preview();
     ui_to_bg(0);
 }
 
@@ -629,6 +706,17 @@ void page_key(int k)
                 pg_set(it->setting, (pg_get(it->setting) + 1) % it->n);
             else if (it->kind == IT_FSTOP) change(it, 1);
             else if (it->kind == IT_PAGE) ui_go(SCR_PAGE, it->setting, GO_PUSH);
+            else if (it->kind == IT_ACTION && it->setting == ACT_APPEARANCE_RESET)
+            {
+                static const int colours_and_fonts[] = { FS_LIGHT, FS_LV_LIGHT, FS_PLATE_LIGHT,
+                    FS_THEME, FS_LV_THEME, FS_PLATE_THEME, FS_LV_FONT, FS_PLATE_FONT, FS_PLATE_INK };
+                for (int i = 0; i < NITEMS(colours_and_fonts); i++)
+                    fos_port_set(colours_and_fonts[i], 0);
+                ui_read_appearance();
+                page_bake();
+                dirty = D_ALL;
+                ui_toast("Original colours and fonts restored");
+            }
             else if (it->kind == IT_ACTION && it->setting == ACT_SCR_RESET)
             {
                 fos_port_set(FS_SCR_STD, 0);
@@ -653,6 +741,14 @@ void page_key(int k)
         case FK_HOME: case FK_PLAY:
             ui_leave();
             break;
+    }
+    if ((k == FK_SET || k == FK_RIGHT || k == FK_LEFT) &&
+        (page == PAGE_PLATE || (it->kind == IT_CHOICE &&
+         (it->setting == FS_THEME || it->setting == FS_LIGHT))))
+    {
+        ui_read_appearance();
+        page_bake();
+        dirty = D_ALL;
     }
     if (page_sel < page_top) page_top = page_sel;
     if (page_sel >= page_top + P_ROWS) page_top = page_sel - P_ROWS + 1;
@@ -685,6 +781,34 @@ static void preview_caption(const char *s)
     fos_text_cfit(cv, &fos_font_xs, PV_X + PV_W / 2, PV_Y + PV_H - 14, s, C_TEXT3, OPAQUE, FOS_BIG(48, 16), FOS_BIG(FOS_W, PV_W - 16));
 }
 
+/* An actual-size Clean HUD sample so even a small typeface is legible. */
+static void preview_lv_readout(void)
+{
+    int light = fos_port_get(FS_LV_LIGHT) == 1;
+    int ramp = ui_colour_ramp(fos_port_get(FS_LV_THEME));
+    struct fos_hud_palette pal = { .black = fos_ix(FC(RAMP_GRAY, light ? 255 : 0)),
+                                   .white = fos_ix(FC(RAMP_GRAY, light ? 0 : 255)) };
+    pal.red = pal.dark_red = fos_ix(FC(ramp == RAMP_AMBER ? RAMP_RED : ramp, light ? 75 : 207));
+    for (int i = 0; i <= 100; i++)
+        pal.gray[i] = fos_ix(FC(RAMP_GRAY, (light ? 100 - i : i) * 255 / 100));
+    struct fos_hud hud = { .style = FOS_HUD_CLEAN, .flash = 1, .lit = 1,
+                           .frame = 12, .exposures = 36, .batt = 82 };
+    hud.digital = ui_digital();
+    hud.readout_font = fos_port_get(FS_LV_FONT);
+    uint8_t row[FOS_W];
+    for (int y = FOS_H - 48; y < FOS_H; y++)
+    {
+        int span[4];
+        if (!fos_hud_spans(hud.style, y, span)) continue;
+        int width = span[1] - span[0];
+        int dx = PV_X + (PV_W - width) / 2;
+        int dy = PV_Y + PV_H / 2 + y - FOS_H + 20;
+        fos_hud_draw_rows(row, FOS_W, y, 1, &hud, &pal);
+        memcpy(cv->px + dy * cv->pitch + dx, row + span[0], width);
+    }
+    preview_caption("LIVE VIEW READOUT");
+}
+
 /* a dusk scene through the viewfinder, with the HUD as set */
 static void preview_finder()
 {
@@ -712,7 +836,11 @@ static void preview_finder()
 
     int style = pg_get(VS_FINDER), focus = fos_port_get(FS_FOCUS), wind = fos_port_get(FS_WIND);
     int lit = fos_port_get(FS_LEDS) ? 60 : 150, batt = fos_port_get(FS_HUD_BATT);
-    fcol white = FC(RAMP_GRAY, 250), black = FC(RAMP_GRAY, 0), led = FC(RAMP_RED, lit);
+    int light = fos_port_get(FS_LV_LIGHT) == 1;
+    int theme_ramp = ui_colour_ramp(fos_port_get(FS_LV_THEME));
+    int ramp = theme_ramp == RAMP_AMBER ? RAMP_RED : theme_ramp;
+    fcol white = FC(RAMP_GRAY, light ? 0 : 250), black = FC(RAMP_GRAY, light ? 255 : 0);
+    fcol led = FC(ramp, light ? 64 : lit);
     int vx = sx + sw / 2, vy = sy + sh / 2;         /* the view's middle */
     switch (style)
     {
@@ -723,9 +851,9 @@ static void preview_finder()
             fos_fill(cv, sx, sy + sh - 14, sw, 14, black);
             for (int i = 0; i < 10; i++)
                 fos_fill(cv, sx + sw - 12, sy + 8 + i * 12, 5, 1, FC(RAMP_GRAY, 120));
-            fos_tri(cv, sx + sw - 16, sy + 8 + 5 * 12, 6, 0, FC(RAMP_RED, 150), OPAQUE);
+            fos_tri(cv, sx + sw - 16, sy + 8 + 5 * 12, 6, 0, led, OPAQUE);
             fos_text(cv, &fos_font_xs_fine, sx + 50, sy + sh - 3, "125   f4   12", led, OPAQUE, 16);
-            if (wind) fos_text(cv, &fos_font_xs_fine, sx + 6, sy + sh - 3, "WIND", FC(RAMP_RED, 150), OPAQUE, 16);
+            if (wind) fos_text(cv, &fos_font_xs_fine, sx + 6, sy + sh - 3, "WIND", led, OPAQUE, 16);
             if (batt) fos_rrect_line(cv, sx + sw - 16, sy + sh - 24, 10, 6, 1, 1, FC(RAMP_GRAY, 150), OPAQUE);
             break;
         case FOS_HUD_MINIMAL:
@@ -743,14 +871,14 @@ static void preview_finder()
             }
             fos_fill(cv, sx, sy + sh - 14, sw, 14, black);
             fos_fill(cv, sx + 84, sy + sh - 7, 60, 1, FC(RAMP_GRAY, 110));
-            fos_tri(cv, sx + 122, sy + sh - 10, 5, 1, FC(RAMP_RED, 150), OPAQUE);
+            fos_tri(cv, sx + 122, sy + sh - 10, 5, 1, led, OPAQUE);
             fos_text(cv, &fos_font_xs_fine, sx + 22, sy + sh - 3, "125  f4", led, OPAQUE, 16);
             fos_text(cv, &fos_font_xs_fine, sx + 164, sy + sh - 3, "12/36", led, OPAQUE, 16);
             if (batt) fos_rrect_line(cv, sx + 5, sy + sh - 10, 10, 6, 1, 1, FC(RAMP_GRAY, 150), OPAQUE);
             break;
         case FOS_HUD_CLEAN:
             fos_fill(cv, sx + sw - 52, sy + sh - 14, 52, 14, black);
-            fos_text(cv, &fos_font_xs_fine, sx + sw - 42, sy + sh - 3, "12/36", FC(RAMP_RED, 150), OPAQUE, 16);
+            fos_text(cv, &fos_font_xs_fine, sx + sw - 42, sy + sh - 3, "12/36", led, OPAQUE, 16);
             break;
     }
     if (focus && (style == FOS_HUD_CLASSIC || style == FOS_HUD_MINIMAL))
@@ -760,7 +888,7 @@ static void preview_finder()
         fos_line(cv, (vx - 9) * 256, vy * 256, (vx + 9) * 256, vy * 256, 300, white, 230);
     }
     else if (focus && style == FOS_HUD_RANGE)
-        fos_rrect_line(cv, vx - 11, vy - 8, 22, 16, 1, 1, FC(RAMP_GRAY, 200), OPAQUE);
+        fos_rrect_line(cv, vx - 11, vy - 8, 22, 16, 1, 1, UI_GRAY(200), OPAQUE);
 
     /* what that means */
     static const char *const about[] = { "An SLR's finder: scale, needle, LEDs", "A small readout in the corner",
@@ -784,8 +912,8 @@ static void preview_size()
     for (int i = FOS_SIZES - 1; i >= 0; i--)
     {
         int h = w[i] * 2 / 3, on = i == sel;
-        if (on) fos_rrect(cv, cx - w[i] / 2, by - h, w[i], h, 4, FC(RAMP_AMBER, 34), OPAQUE);
-        fos_rrect_line(cv, cx - w[i] / 2, by - h, w[i], h, 4, on ? 2 : 1, on ? C_ACCENT : FC(RAMP_GRAY, 70), OPAQUE);
+        if (on) fos_rrect(cv, cx - w[i] / 2, by - h, w[i], h, 4, (ui_light ? C_PANEL_HI : UI_ACCENT(34)), OPAQUE);
+        fos_rrect_line(cv, cx - w[i] / 2, by - h, w[i], h, 4, on ? 2 : 1, on ? C_ACCENT : UI_GRAY(70), OPAQUE);
         fos_text(cv, &fos_font_xs, cx - w[i] / 2 + 7, by - h + 16, size_letters[i], on ? C_ACCENT : C_TEXT3, OPAQUE, 0);
     }
     static const char *const what[FOS_SIZES] = { "720 " T_TIMES " 480, the screen's", "A third of the sensor each way", "Half the sensor each way" };
@@ -813,6 +941,14 @@ static void preview_stamp()
 static void preview_mode()
 {
     int cx = PV_X + PV_W / 2, real = ui_realistic();
+    if (ui_digital())
+    {
+        fos_text_c(cv, &fos_font_lg, cx, PV_Y + 116, "Digital", C_TEXT, OPAQUE, 0);
+        fos_text_c(cv, &fos_font_sm, cx, PV_Y + 146, "Keep shooting the same stock.", C_TEXT2, OPAQUE, 0);
+        fos_text_c(cv, &fos_font_sm, cx, PV_Y + 168, "Develop in the darkroom anytime.", C_TEXT2, OPAQUE, 0);
+        preview_caption("FILM MODE");
+        return;
+    }
     ui_icon(ICON_ROLL, cx, PV_Y + 60, C_ACCENT, OPAQUE);
     fos_text_c(cv, &fos_font_lg, cx, PV_Y + 116, real ? "Realistic" : "Basic", C_TEXT, OPAQUE, 0);
     fos_text_cfit(cv, &fos_font_sm, cx, PV_Y + 146, real ? "Rewind the roll, as on a film" : "Shoot the roll, develop it.", C_TEXT2, OPAQUE, 0, FOS_BIG(FOS_W, PV_W - 16));
@@ -861,7 +997,7 @@ static void preview_chart()
         int xa = x0 + i * ww / 11, xb = x0 + (i + 1) * ww / 11;
         fos_fill(cv, xa, wy, xb - xa, 36, FC(RAMP_GRAY, i * 255 / 10));
     }
-    fos_rrect_line(cv, x0 - 1, wy - 1, ww + 2, 38, 2, 1, FC(RAMP_GRAY, 60), OPAQUE);
+    fos_rrect_line(cv, x0 - 1, wy - 1, ww + 2, 38, 2, 1, UI_GRAY(60), OPAQUE);
     fos_text(cv, &fos_font_xs, x0, wy + 54, "0", C_TEXT3, OPAQUE, 0);
     fos_text_r(cv, &fos_font_xs, x0 + ww, wy + 54, "100%", C_TEXT3, OPAQUE, 0);
     preview_caption("TEST CHART");
@@ -957,28 +1093,28 @@ static void toggle_switch(int rx, int cy, float k)
     int w = 44, h = 24;
     int x = rx - w, y = cy - h / 2;
     int on_lv = (int) (k * 186);
-    fos_rrect(cv, x, y, w, h, h / 2, k > 0.5f ? FC(RAMP_AMBER, 40 + on_lv * 146 / 186) : FC(RAMP_GRAY, 40 + (int) ((1 - k) * 12)), OPAQUE);
+    fos_rrect(cv, x, y, w, h, h / 2, k > 0.5f ? UI_ACCENT(ui_light ? 225 - on_lv / 4 : 40 + on_lv * 146 / 186) : UI_GRAY(40 + (int) ((1 - k) * 12)), OPAQUE);
     int kx = x + 12 + (int) (k * (w - 24));
-    fos_disc(cv, kx * 256, cy * 256, 9 * 256, FC(RAMP_GRAY, 244), OPAQUE);
+    fos_disc(cv, kx * 256, cy * 256, 9 * 256, UI_GRAY(244), OPAQUE);
 }
 
 /* a -6..6 slider ending at rx: notches, a knob at k, the value beside it */
 static void level_slider(int rx, int cy, float k, int value, int selected)
 {
     int w = 150, x0 = rx - w;
-    fos_fill(cv, x0, cy, w, 2, FC(RAMP_GRAY, 40));
+    fos_fill(cv, x0, cy, w, 2, UI_GRAY(40));
     for (int i = -FOS_SCR_STEPS; i <= FOS_SCR_STEPS; i++)
     {
         int x = x0 + (i + FOS_SCR_STEPS) * w / (2 * FOS_SCR_STEPS);
         int big = i == 0;
-        fos_fill(cv, x, cy - (big ? 6 : 3), 1, big ? 13 : 7, FC(RAMP_GRAY, big ? 120 : 60));
+        fos_fill(cv, x, cy - (big ? 6 : 3), 1, big ? 13 : 7, UI_GRAY(big ? 120 : 60));
     }
     /* from the middle to the knob, lit */
     int kx = x0 + (int) ((k + FOS_SCR_STEPS) * w / (2 * FOS_SCR_STEPS));
     int mid = x0 + w / 2;
     if (kx != mid)
         fos_fill(cv, kx < mid ? kx : mid, cy, kx < mid ? mid - kx : kx - mid, 2, selected ? C_ACCENT : C_ACCENT2);
-    fos_disc(cv, kx * 256 + 128, cy * 256 + 128, 8 * 256, selected ? FC(RAMP_GRAY, 244) : FC(RAMP_GRAY, 170), OPAQUE);
+    fos_disc(cv, kx * 256 + 128, cy * 256 + 128, 8 * 256, selected ? UI_GRAY(244) : UI_GRAY(170), OPAQUE);
     char b[16];
     if (value > 0) snprintf(b, sizeof(b), "+%d", value);
     else if (value < 0) snprintf(b, sizeof(b), T_NDASH "%d", -value);
@@ -1068,12 +1204,14 @@ void page_draw()
         fos_clip(cv, PV_X, PV_Y, PV_X + PV_W, PV_Y + PV_H);
         const struct item *it = &items[page_sel];
         int st = it->kind == IT_ACTION || it->kind == IT_PAGE || it->kind == IT_INFO ? -100 : it->setting;
-        if (page == PAGE_LENS || (it->kind == IT_PAGE && it->setting == PAGE_LENS)) preview_lens();
+        if (page == PAGE_PLATE) preview_caption("SHOOTING DISPLAY");
+        else if (page == PAGE_LENS || (it->kind == IT_PAGE && it->setting == PAGE_LENS)) preview_lens();
         else if (page == PAGE_SCREEN || (it->kind == IT_PAGE && it->setting == PAGE_SCREEN)) preview_chart();
         else if (st == FS_SIZE) preview_size();
         else if (st == FS_STAMP) preview_stamp();
         else if (st == FS_MODE) preview_mode();
         else if (it->setting == -3 && it->kind == IT_INFO) preview_support();
+        else if (st == FS_LV_LIGHT || st == FS_LV_FONT || st == FS_LV_THEME) preview_lv_readout();
         else if (st == VS_FINDER || st == FS_EXPSIM || st == FS_LEDS || st == FS_FOCUS || st == FS_WIND || st == FS_HUD_BATT || st == FS_CANON_OFF)
             preview_finder();
         else preview_about();
@@ -1096,7 +1234,7 @@ void page_draw()
         if (y < P_LIST_Y - P_ROW_H || y > P_LIST_Y + P_ROWS * P_ROW_H) continue;
         page_row(&items[i], i, (int) (y + 0.5f), i == page_sel);
         if (i < n - 1 && i != page_sel && i + 1 != page_sel)
-            fos_fill(cv, P_X + 22, (int) (y + 0.5f) + P_ROW_H, P_W - 44, 1, FC(RAMP_GRAY, 22));
+            fos_fill(cv, P_X + 22, (int) (y + 0.5f) + P_ROW_H, P_W - 44, 1, UI_GRAY(22));
     }
     *cv = save;
     /* more below / above */
@@ -1213,8 +1351,8 @@ int roll_update(int dt)
 static void counter_dial(float frames)
 {
     int cx = DIAL_CX * 256, cy = DIAL_CY * 256;
-    fos_disc(cv, cx, cy, (DIAL_R + 14) * 256, FC(RAMP_GRAY, 15), OPAQUE);
-    fos_disc(cv, cx, cy, DIAL_R * 256, FC(RAMP_METAL, 26), OPAQUE);
+    fos_disc(cv, cx, cy, (DIAL_R + 14) * 256, UI_GRAY(15), OPAQUE);
+    fos_disc(cv, cx, cy, DIAL_R * 256, (ui_light ? C_PANEL : FC(RAMP_METAL, 26)), OPAQUE);
     fos_ring(cv, cx, cy, DIAL_R * 256, 512, FC(RAMP_METAL, 60), OPAQUE);
     fos_ring(cv, cx, cy, (DIAL_R - 30) * 256, 256, FC(RAMP_METAL, 40), OPAQUE);
     /* 7.5 degrees a frame; frame "frames" sits at the top */
@@ -1233,11 +1371,11 @@ static void counter_dial(float frames)
         {
             char b[4];
             snprintf(b, sizeof(b), "%d", f);
-            fcol c = near > 0.5f ? C_TEXT : FC(RAMP_GRAY, 120 + (int) (near * 100));
+            fcol c = near > 0.5f ? C_TEXT : UI_GRAY(120 + (int) (near * 100));
             fos_text_c(cv, &fos_font_mdb_fine, x >> 8, (y >> 8) + 7, b, c, OPAQUE, 0);
         }
         else if (f > 0)
-            fos_disc(cv, x, y, 2 * 256, FC(RAMP_GRAY, 120), OPAQUE);
+            fos_disc(cv, x, y, 2 * 256, UI_GRAY(120), OPAQUE);
         int t0 = DIAL_R - 4, t1 = DIAL_R;
         fos_line(cv, cx + fos_cos(a) * t0 / 16, cy + fos_sin(a) * t0 / 16, cx + fos_cos(a) * t1 / 16,
                  cy + fos_sin(a) * t1 / 16, 300, FC(RAMP_METAL, 90), OPAQUE);
@@ -1309,7 +1447,7 @@ void roll_draw()
     if (rewinding && ui_realistic())
     {
         float t = clampf(rewind_t / 900.0f, 0, 1);
-        fos_text_c(cv, &fos_font_lg, 360, 420, "Rewinding" T_ELLIPSIS, FC(RAMP_GRAY, (int) (240 * ease_out(t))), OPAQUE, 0);
+        fos_text_c(cv, &fos_font_lg, 360, 420, "Rewinding" T_ELLIPSIS, UI_GRAY((int) (240 * ease_out(t))), OPAQUE, 0);
     }
     char body[96];
     int left = ui_roll.exposures - ui_roll.shot;
