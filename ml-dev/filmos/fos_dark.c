@@ -34,7 +34,7 @@ static struct dark_mem
 #define pv_meta (dm->meta)
 #define pv_print (dm->print)
 
-static int nrolls;
+static int nrolls, catalog_page, catalog_pages;
 
 /* the first n characters of src, as fos_copy (fos.h) does, but a call: the
  * camera's build won't inline fos_copy everywhere it is used here, and takes
@@ -58,11 +58,13 @@ void dark_free()
 {
     fos_port_free(dm);
     dm = 0;
+    nrolls = 0;
+    catalog_page = 0;
 }
 
 static void rescan()
 {
-    nrolls = dm ? fos_lab_scan(rolls, MAX_ROLLS) : 0;
+    nrolls = dm ? fos_lab_scan(rolls, MAX_ROLLS, &catalog_page, &catalog_pages) : 0;
 }
 
 static int roll_index(int number)
@@ -78,7 +80,7 @@ static int roll_index(int number)
 /* developed: every frame printed, and every print in DCIM as a JPEG */
 static int is_developed(const struct fos_lab_roll *r) { return r->sheet && r->developed >= r->shot && r->jpegs >= r->developed; }
 /* Basic mode: a finished roll still in the camera waits too; developing it finishes it (fos_port_action) */
-static int finished_in_camera(const struct fos_lab_roll *r) { return r->in_camera && !ui_realistic() && r->shot >= r->exposures; }
+static int finished_in_camera(const struct fos_lab_roll *r) { return r->in_camera && (ui_digital() || (!ui_realistic() && r->shot >= r->exposures)); }
 static int is_waiting(const struct fos_lab_roll *r)
 {
     return !is_developed(r) && (!r->in_camera || finished_in_camera(r)) && r->shot > 0;
@@ -175,6 +177,11 @@ static void dark_bake()
     else
         snprintf(b, sizeof(b), "Everything is developed " T_DOT " %d roll%s of prints", nrolls, nrolls > 1 ? "s" : "");
     int w = fos_text(cv, &fos_font_sm, DK_X, 106, b, C_TEXT3, OPAQUE, 0);
+    if (catalog_pages > 1)
+    {
+        snprintf(b, sizeof(b), "Page %d/%d", catalog_page + 1, catalog_pages);
+        fos_text_r(cv, &fos_font_sm, DK_X + DK_W, 82, b, C_ACCENT2, OPAQUE, 0);
+    }
     /* the camera takes its time; a computer doesn't */
     if (waiting && w + 260 < DK_W)
         fos_text_r(cv, &fos_font_sm, DK_X + DK_W, 106, "Faster: Darkrooms on a computer", C_ACCENT2, OPAQUE, 0);
@@ -187,7 +194,7 @@ static void dark_hints()
     int nm = count_marked();
     char dev[32];
     if (nm) snprintf(dev, sizeof(dev), "Develop %d", nm);
-    else snprintf(dev, sizeof(dev), "Develop all");
+    else snprintf(dev, sizeof(dev), catalog_pages > 1 ? "Develop page" : "Develop all");
     struct hint h[5];
     int n = 0;
     if (r && is_waiting(r)) h[n++] = (struct hint) { "SET", marked[dk_sel] ? "Unmark" : "Mark" };
@@ -237,7 +244,17 @@ static void dark_develop()
     for (int i = nrolls - 1; i >= 0; i--)
         if (is_waiting(&rolls[i]) && (!nm || marked[i]))
         {
-            if (finished_in_camera(&rolls[i])) fos_port_action(FA_REWIND, 0, 0);    /* out of the camera first */
+            if (finished_in_camera(&rolls[i]))
+            {
+                fos_port_action(ui_digital() ? FA_NEXT_BATCH : FA_REWIND, rolls[i].number, 0);
+                fos_port_roll(&ui_roll);
+                if (ui_roll.loaded && ui_roll.number == rolls[i].number)
+                {
+                    dark_queue_clear();
+                    ui_toast("Could not close batch. Check card.");
+                    return;
+                }
+            }
             dark_queue_add(rolls[i].number);
         }
     ui_go(SCR_DEVELOP, 0, GO_FADE);
@@ -279,9 +296,21 @@ void dark_key(int k)
     {
         case FK_UP: case FK_WHEEL_L:
             if (dk_sel > 0) dk_sel--;
+            else if (catalog_page > 0)
+            {
+                catalog_page--;
+                dark_enter(0);
+                dk_sel = nrolls ? nrolls - 1 : 0;
+            }
             break;
         case FK_DOWN: case FK_WHEEL_R:
             if (dk_sel < nrolls - 1) dk_sel++;
+            else if (catalog_page + 1 < catalog_pages)
+            {
+                catalog_page++;
+                dark_enter(0);
+                dk_sel = 0;
+            }
             break;
         case FK_SET: case FK_RIGHT: case FK_LEFT:
             if (!r) break;
@@ -289,6 +318,11 @@ void dark_key(int k)
             if (r->in_camera && (k == FK_LEFT || !finished_in_camera(r)))
                 ui_toast(ui_realistic() ? "Still in the camera " T_MDASH " rewind it first"
                                         : "Still in the camera " T_MDASH " finish it on the Roll page first");
+            else if (k == FK_LEFT && (r->digital || ui_digital()))
+            {
+                if (has_prints(r) || r->jpegs) dk_ask = DEL_PRINTS;
+                else ui_toast("Originals are kept");
+            }
             else if (k == FK_LEFT) dk_ask = has_prints(r) || r->jpegs ? DEL_WHICH : DEL_WHOLE;   /* no prints: no choice */
             else if (is_waiting(r) && k == FK_SET) marked[dk_sel] ^= 1;
             else if (has_prints(r)) ui_go(SCR_PRINTS, r->number, GO_FADE);
@@ -313,7 +347,7 @@ void dark_key(int k)
 /* the confirmed Delete roll, with the sheet down and the toast up */
 static void dark_delete()
 {
-    int left = fos_lab_delete(rolls[dk_sel].number, dk_doing == DEL_WHOLE, dm->frames);
+    int left = fos_lab_delete(&rolls[dk_sel], dk_doing == DEL_WHOLE, dm->frames);
     dk_doing = DEL_NONE;
     ui_toast(left ? "Not all of it could be deleted" : "Deleted");
     rescan();
@@ -343,10 +377,10 @@ static void mark_dot(int cx, int cy, int on)
     if (on)
     {
         fos_disc(cv, cx * 256, cy * 256, 10 * 256, C_ACCENT, OPAQUE);
-        fos_line(cv, (cx - 5) * 256, cy * 256, (cx - 1) * 256, (cy + 4) * 256, 2 * 256, FC(RAMP_GRAY, 12), OPAQUE);
-        fos_line(cv, (cx - 1) * 256, (cy + 4) * 256, (cx + 6) * 256, (cy - 4) * 256, 2 * 256, FC(RAMP_GRAY, 12), OPAQUE);
+        fos_line(cv, (cx - 5) * 256, cy * 256, (cx - 1) * 256, (cy + 4) * 256, 2 * 256, UI_GRAY(12), OPAQUE);
+        fos_line(cv, (cx - 1) * 256, (cy + 4) * 256, (cx + 6) * 256, (cy - 4) * 256, 2 * 256, UI_GRAY(12), OPAQUE);
     }
-    else fos_ring(cv, cx * 256, cy * 256, 10 * 256, 2 * 256, FC(RAMP_GRAY, 90), OPAQUE);
+    else fos_ring(cv, cx * 256, cy * 256, 10 * 256, 2 * 256, UI_GRAY(90), OPAQUE);
 }
 
 static void dark_row(int i, int y)
@@ -436,14 +470,14 @@ void dark_draw()
     }
     float top = dk_scroll.x;
     int hy = DK_Y + (int) ((dk_hl.x - top) * DK_ROW + 0.5f);
-    fos_rrect(cv, DK_X, hy, DK_W, DK_ROW, 12, FC(RAMP_GRAY, 27), OPAQUE);
+    fos_rrect(cv, DK_X, hy, DK_W, DK_ROW, 12, UI_GRAY(27), OPAQUE);
     fos_rrect(cv, DK_X, hy + 10, 3, DK_ROW - 20, 1, C_ACCENT, OPAQUE);
     for (int i = (int) top; i < nrolls && i <= (int) top + DK_ROWS; i++)
         dark_row(i, DK_Y + (int) ((i - top) * DK_ROW + 0.5f));
     *cv = save;
     /* the list goes on: a hint at the edge */
-    if (top > 0.05f) fos_tri(cv, DK_X + DK_W - 14, DK_Y - 8, 8, 3, C_TEXT3, OPAQUE);
-    if (top < nrolls - DK_ROWS - 0.05f) fos_tri(cv, DK_X + DK_W - 14, DK_Y + DK_ROWS * DK_ROW + 6, 8, 1, C_TEXT3, OPAQUE);
+    if (catalog_page > 0 || top > 0.05f) fos_tri(cv, DK_X + DK_W - 14, DK_Y - 8, 8, 3, C_TEXT3, OPAQUE);
+    if (catalog_page + 1 < catalog_pages || top < nrolls - DK_ROWS - 0.05f) fos_tri(cv, DK_X + DK_W - 14, DK_Y + DK_ROWS * DK_ROW + 6, 8, 1, C_TEXT3, OPAQUE);
     ui_damage(y0, y1 + 8);
     if (dk_sheet_drawn) dark_sheet();
 }
@@ -456,11 +490,11 @@ void dark_draw()
  * latent image as the RAW is read, then the print, and the screen is drawn
  * again only when one of those changes. The camera has one processor, and
  * every frame of an animation here was time the developing didn't get. */
-#define SL(level)       FC(RAMP_RED, level)
-#define SL_TEXT         SL(222)
-#define SL_TEXT2        SL(160)
-#define SL_TEXT3        SL(104)
-#define SL_ACCENT       FC(RAMP_ORANGE, 200)
+#define SL(level)       UI_GRAY(level)
+#define SL_TEXT         C_TEXT
+#define SL_TEXT2        C_TEXT2
+#define SL_TEXT3        C_TEXT3
+#define SL_ACCENT       C_ACCENT
 
 /* the tray, the paper in it and the picture on the paper */
 #define TRAY_X   24
@@ -796,7 +830,7 @@ static void develop_bake()
 {
     ui_to_bg(1);
     /* the room: dark, the safelight from above */
-    fos_vgrad(cv, 0, 0, FOS_W, FOS_H, RAMP_RED, LV12(30), LV12(7));
+    fos_vgrad(cv, 0, 0, FOS_W, FOS_H, RAMP_GRAY, LV12(FC_LEVEL(UI_GRAY(30))), LV12(FC_LEVEL(UI_GRAY(7))));
     fos_text(cv, &fos_font_xs, 24, 26, "DARKROOM", SL_TEXT2, OPAQUE, 64);
     /* the tray and the developer in it */
     fos_rrect(cv, TRAY_X, TRAY_Y, TRAY_W, TRAY_H, 16, SL(26), OPAQUE);
@@ -811,7 +845,9 @@ static void develop_bake()
 void develop_enter(int arg)
 {
     if (!dark_mem()) nqueue = 0;
-    rescan();
+    /* Keep the selected page stable if closing the active Digital batch
+     * added a new log between confirmation and development. */
+    if (!ui_digital() || !nrolls) rescan();
     total_frames = done_frames = failed_frames = rolls_done = 0;
     jpeg_frames = 0;
     for (int i = 0; i < nqueue; i++)
@@ -1337,7 +1373,7 @@ void prints_enter(int arg)
         ui_hints(h, 2);
         ui_to_bg(0);
     }
-    else memset(ui_bg, fos_ix(FC(RAMP_GRAY, 0)), FOS_W * FOS_H);
+    else memset(ui_bg, fos_ix(UI_GRAY(0)), FOS_W * FOS_H);
 }
 
 void prints_leave()
@@ -1497,10 +1533,10 @@ int prints_update(int dt)
             pv_zoom_close();
             if (pv_have) fos_print_free(&pv_print);
             pv_have = 0;
-            memset(cv->px, fos_ix(FC(RAMP_GRAY, 0)), FOS_W * FOS_H);
+            memset(cv->px, fos_ix(UI_GRAY(0)), FOS_W * FOS_H);
             fos_port_present(cv->px, FOS_W, 0, FOS_H);
             fos_port_palette();
-            memset(ui_bg, fos_ix(FC(RAMP_GRAY, 0)), FOS_W * FOS_H);
+            memset(ui_bg, fos_ix(UI_GRAY(0)), FOS_W * FOS_H);
             pv_back();
             return 1;
         case PV_SHOW:
@@ -1547,7 +1583,7 @@ void prints_draw()
     if (pv_state == PV_WAIT)
     {
         /* black, in the film OS's colours, until the screen has settled */
-        memset(cv->px, fos_ix(FC(RAMP_GRAY, 0)), FOS_W * FOS_H);
+        memset(cv->px, fos_ix(UI_GRAY(0)), FOS_W * FOS_H);
         ui_clobbered = 0;
         return;
     }

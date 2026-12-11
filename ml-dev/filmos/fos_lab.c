@@ -10,6 +10,7 @@
 
 #include "fos.h"
 #include "fos_dev.h"
+#include "fos_roll_ids.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -170,6 +171,14 @@ int fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
         day_dir(buf, size, card, k, m, d, film_name);
         if (dir_exists(buf) && tagged(buf, roll)) return 0;
     }
+    /* Additional same-day batches have an 8.3 name unique to the roll. */
+    char extra[64];
+    snprintf(extra, sizeof(extra), "%sDCIM/PRINT%03d", card, roll);
+    if (tagged(extra, roll))
+    {
+        snprintf(buf, size, "%s", extra);
+        return 0;
+    }
     /* else the first free name */
     for (int k = 0; k < DAY_NAMES; k++)
     {
@@ -179,7 +188,8 @@ int fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
         if (make_tagged(buf, roll, film) && dir_exists(buf)) return 0;
         k = DAY_LONG - 1;               /* no long names on this card */
     }
-    return -1;
+    snprintf(buf, size, "%s", extra);
+    return !dir_exists(extra) && make_tagged(extra, roll, film) ? 0 : -1;
 }
 
 int fos_lab_prepare(int roll)
@@ -224,10 +234,10 @@ struct log_reader
     void *ctx;
 };
 
-static void read_log(const char *path, const struct log_reader *r)
+static int read_log(const char *path, const struct log_reader *r)
 {
     char *buf = fos_port_alloc(LOG_MAX + 1);
-    if (!buf) return;
+    if (!buf) return 0;
     void *f = fos_port_open(path, 0);
     int n = f ? fos_port_read(f, buf, LOG_MAX) : 0;
     if (f) fos_port_close(f);
@@ -279,6 +289,7 @@ static void read_log(const char *path, const struct log_reader *r)
         line = next;
     }
     fos_port_free(buf);
+    return n > 0 && n < LOG_MAX;
 }
 
 /* every ROLL_nnn.TXT on the card: fn(ctx, card, folder, file name, roll number) */
@@ -326,7 +337,7 @@ static void each_log(void (*fn)(void *, const char *, const char *, const char *
 
 /* ---------------------------------------------------------------- the catalogue */
 
-struct scan { struct fos_lab_roll *rolls; int n, max; struct fos_lab_roll *cur; };
+struct scan { struct fos_lab_roll *rolls; int n, max, smallest, largest; struct fos_lab_roll *cur; };
 
 static void scan_header(void *ctx, const char *k, const char *v)
 {
@@ -339,6 +350,7 @@ static void scan_header(void *ctx, const char *k, const char *v)
         if (i < 0) snprintf(r->gone, sizeof(r->gone), "%s", v);
         else r->gone[0] = 0;
     }
+    else if (!strcmp(k, "mode") && !strcmp(v, "Digital")) r->digital = 1;
     else if (!strcmp(k, "exposures")) r->exposures = atoi(v);
     else if (!strcmp(k, "loaded") && (!r->loaded[0] || strncmp(v, r->loaded, 16) < 0))
         fos_copy(r->loaded, sizeof(r->loaded), v, 16);
@@ -353,8 +365,9 @@ static void scan_frame(void *ctx, int no, const char *file, const char *when, co
 
 static void scan_log(void *ctx, const char *card, const char *folder, const char *name, int number)
 {
-    set_roll_card(number, card);
     struct scan *s = ctx;
+    if (number < s->smallest || number > s->largest) return;
+    set_roll_card(number, card);
     struct fos_lab_roll *r = 0;
     for (int i = 0; i < s->n; i++)
         if (s->rolls[i].number == number) r = &s->rolls[i];
@@ -370,7 +383,7 @@ static void scan_log(void *ctx, const char *card, const char *folder, const char
     snprintf(path, sizeof(path), "%sDCIM/%s/%s", card, folder, name);
     s->cur = r;
     struct log_reader rd = { scan_header, scan_frame, s };
-    read_log(path, &rd);
+    if (!read_log(path, &rd)) r->digital = 1;  /* preserve originals of unknown type */
 }
 
 static int print_entry(void *ctx, const char *name, int is_dir)
@@ -420,9 +433,33 @@ static int jpeg_folder(void *ctx, const char *name, int is_dir)
     return 1;
 }
 
-int fos_lab_scan(struct fos_lab_roll *rolls, int max)
+static void note_id(void *ctx, const char *card, const char *folder, const char *name, int number)
 {
-    struct scan s = { rolls, 0, max, 0 };
+    if (number > 0 && number <= 999) fos_roll_mark(ctx, number);
+}
+
+/* Page by roll ID so a long-running Digital stock never needs a larger
+ * frame or queue allocation. Within a page keep the usual date order. */
+int fos_lab_scan(struct fos_lab_roll *rolls, int max, int *page, int *pages)
+{
+    struct scan s = { rolls, 0, max, 1, 999, 0 };
+    struct fos_roll_ids ids = { { 0 } };
+    each_log(note_id, &ids);
+    int count = 0;
+    for (int n = 999; n > 0; n--) if (fos_roll_used(&ids, n)) count++;
+    *pages = count ? (count + max - 1) / max : 1;
+    *page = fos_clamp(*page, 0, *pages - 1);
+    if (*pages > 1)
+    {
+        int rank = 0;
+        for (int n = 999; n > 0; n--)
+            if (fos_roll_used(&ids, n))
+            {
+                if (rank == *page * max) s.largest = n;
+                if (++rank == (*page + 1) * max) { s.smallest = n; break; }
+            }
+    }
+    nroll_cards = 0;
     each_log(scan_log, &s);
     struct fos_roll cam;
     fos_port_roll(&cam);
@@ -714,8 +751,10 @@ static void logs_log(void *ctx, const char *card, const char *folder, const char
     if (number == f->roll && f->n < 8) snprintf(f->paths[f->n++], sizeof(f->paths[0]), "%sDCIM/%s/%s", card, folder, name);
 }
 
-int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
+int fos_lab_delete(const struct fos_lab_roll *batch, int whole, struct fos_lab_frame *frames)
 {
+    int roll = batch->number;
+    if (whole && (batch->digital || fos_port_get(FS_MODE) == FOS_DIGITAL)) return -1;
     struct fos_roll cam;
     fos_port_roll(&cam);
     if (cam.loaded && cam.number == roll) return -1;           /* never the one in the camera */

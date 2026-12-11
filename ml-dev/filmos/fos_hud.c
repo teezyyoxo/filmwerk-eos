@@ -138,7 +138,7 @@ static void seg_digit(int x, int y, int bits, uint8_t on, uint8_t off)
  * seconds mark; returns the width */
 static int seg_text(int x, int y, const char *s, int lit)
 {
-    uint8_t on = lit ? pal->red : pal->gray[9], off = pal->gray[4];
+    uint8_t on = lit == 2 ? pal->gray[72] : lit ? pal->red : pal->gray[9], off = pal->gray[4];
     int x0 = x;
     for (; *s; s++)
     {
@@ -159,6 +159,49 @@ static int seg_text(int x, int y, const char *s, int lit)
         x += DIG_W + DIG_GAP;
     }
     return x - x0;
+}
+
+/* Five columns per glyph, one bit per row starting at the top. Draw only
+ * the rows in the current screen band, just as the segment driver does. */
+static int matrix_digits(int x, int y, const char *s, int step, uint8_t ink)
+{
+    static const char chars[] = "0123456789End-.\"";
+    static const uint8_t columns[][5] = {
+        {62,81,73,69,62}, {0,66,127,64,0}, {98,81,73,73,70}, {34,65,73,73,54},
+        {24,20,18,127,16}, {39,69,69,69,57}, {60,74,73,73,48}, {1,113,9,5,3},
+        {54,73,73,73,54}, {6,73,73,41,30}, {127,73,73,73,65}, {124,4,4,4,120},
+        {56,68,68,72,127}, {8,8,8,8,8}, {64}, {3,0,3}
+    };
+    int start = x;
+    for (; *s; s++)
+    {
+        const char *glyph = strchr(chars, *s);
+        int width = *s == '.' ? 1 : *s == '"' ? 3 : 5;
+        if (glyph && y < org_y + band_h && y + 7 * step > org_y)
+        {
+            for (int col = 0; col < width; col++)
+                for (int row = 0; row < 7; row++)
+                    if (columns[glyph - chars][col] & (1 << row))
+                        fill(x + col * step, y + row * step, step - 1, step - 1, ink);
+        }
+        x += (width + 1) * step;
+    }
+    return x - start;
+}
+
+static int readout(const struct fos_hud *h, int x, int y, const char *s, int lit, int plate)
+{
+    if (h->readout_font == FOS_FONT_SEGMENT)
+        return seg_text(x, y, s, lit ? 1 : plate ? 2 : 0);
+    uint8_t ink = lit ? pal->red : pal->gray[plate ? 72 : 28];
+    if (h->readout_font == FOS_FONT_MATRIX)
+        return matrix_digits(x, y + (plate ? 10 : 4), s, plate ? 7 : 3, ink);
+    const struct fos_font *font;
+    if (plate) font = h->readout_font == FOS_FONT_COMPACT ? &fos_font_lg : &fos_font_xl;
+    else font = h->readout_font == FOS_FONT_COMPACT ? &fos_font_md : &fos_font_lg;
+    uint8_t map[16];
+    for (int i = 0; i < 16; i++) map[i] = i < 4 ? 0 : ink;
+    return fos_text_map(vr, vp, W, band_h, font, x, y + (plate ? 61 : 24) - org_y, s, map, 0);
 }
 
 /* the meter's pointer: a red wedge pointing at the scale */
@@ -199,14 +242,37 @@ static void focus_screen(int cx, int cy)
     fill(cx - 28, cy, 57, 1, pal->white);
 }
 
+/* Draw /∞ with the card's existing slash glyph. Mirror the upper-left
+ * outline to make two closed lobes with a common crossing. */
+static int unlimited_suffix(const struct fos_font *font, int x, int base, int pct)
+{
+    int slash = text_gray(font, x, base, "/", pct, 0);
+    x += slash + 1;
+    static const uint8_t height[] = { 1, 3, 4, 5, 6, 6, 6, 6, 5, 5, 4, 3, 2, 1, 0 };
+    const int half = sizeof(height) - 1, width = 2 * half + 1;
+    int cy = base - 7;
+    if (cy + 7 >= org_y && cy - 7 < org_y + band_h)
+    {
+        for (int i = 0; i < width; i++)
+        {
+            int dy = height[i <= half ? i : width - 1 - i];
+            fill(x + i, cy - dy - 1, 1, 3, pal->gray[pct]);
+            fill(x + i, cy + dy - 1, 1, 3, pal->gray[pct]);
+        }
+    }
+    return slash + 1 + width;
+}
+
 /* the frame counter at x: "12" and "/36", or End blinking; returns its width */
 static int counter(int x, int ty, int base, const struct fos_hud *h, int lit)
 {
     if (h->finished)
-        return seg_text(x, ty, h->blink ? "End" : "   ", 1);
+        return readout(h, x, ty, h->blink ? "End" : "   ", 1, 0);
     char n[8];
     snprintf(n, sizeof(n), "%d", h->frame);
-    int w = seg_text(x, ty, n, lit);
+    int w = readout(h, x, ty, n, lit, 0);
+    if (h->digital) return w + 2 + unlimited_suffix(&fos_font_sm, x + w + 2, base - 2, lit ? 55 : 28);
+    if (!h->exposures) return w;
     snprintf(n, sizeof(n), "/%d", h->exposures);
     return w + 2 + text_gray(&fos_font_sm, x + w + 2, base - 2, n, lit ? 55 : 28, 0);
 }
@@ -341,12 +407,12 @@ static void hud_classic(const struct fos_hud *h, const struct fos_hud_palette *p
     text_led(&fos_font_mdb, 20, base - 3, "WIND", h->need_wind && h->blink, 24);
 
     /* shutter speed: 1/125 shows as 125, slow speeds keep their seconds mark */
-    seg_text(132, ty, h->shutter, h->lit);
+    readout(h, 132, ty, h->shutter, h->lit, 0);
 
     /* aperture */
     text_gray(&fos_font_xs, 262, base - 4, "f", h->lit ? 70 : 30, 0);
     fos_format_fstop(label, sizeof(label), h->fstop);
-    seg_text(274, ty, label, h->lit);
+    readout(h, 274, ty, label, h->lit, 0);
 
     /* meter on */
     for (int r = -6; r <= 6; r++)
@@ -385,7 +451,7 @@ static void hud_minimal(const struct fos_hud *h, const struct fos_hud_palette *p
         meter_line(x0 + 46, x0 + 106, by + 24, h);
     text_gray(&fos_font_xs, x0 + 122, base - 4, "f", h->lit ? 70 : 30, 0);
     fos_format_fstop(label, sizeof(label), h->fstop);
-    seg_text(x0 + 134, ty, label, h->lit);
+    readout(h, x0 + 134, ty, label, h->lit, 0);
     counter(x0 + 200, ty, base, h, 1);
     if (h->focus_screen) focus_screen(W / 2, H / 2);
 }
@@ -419,10 +485,10 @@ static void hud_range(const struct fos_hud *h, const struct fos_hud_palette *p)
     char label[8];
     int x = 16;
     if (h->batt >= 0) { batt_icon(x, by + 15, h->batt); x += 36; }
-    seg_text(x, ty, h->shutter, h->lit);
+    readout(h, x, ty, h->shutter, h->lit, 0);
     text_gray(&fos_font_xs, 166, base - 4, "f", h->lit ? 70 : 30, 0);
     fos_format_fstop(label, sizeof(label), h->fstop);
-    seg_text(178, ty, label, h->lit);
+    readout(h, 178, ty, label, h->lit, 0);
     meter_line(264, 456, by + 24, h);
     int cw = counter(488, ty, base, h, 1);
     /* the film, or the wind reminder in its place */
@@ -505,59 +571,15 @@ void fos_hud_plate(uint8_t *vram, int pitch, const struct fos_hud *h, const stru
     fos_hud_plate_rows(vram, pitch, 0, H, h, p);
 }
 
-void fos_hud_plate_rows(uint8_t *buf, int pitch, int y0, int rows, const struct fos_hud *h, const struct fos_hud_palette *p)
+/* Labels stay readable while the half-press meter sleeps. */
+static int plate_label(const struct fos_font *font, int x, int y, const char *s, int pct, int track)
 {
-    band(buf, pitch, y0, rows, p);
-    char b[24];
-    fill(0, 0, W, H, p->black);
+    return text_gray(font, x, y, s, pct < 68 ? 68 : pct, track);
+}
 
-    /* the maker's plate: name, and the film loaded */
-    int nx = 28 + text_gray(&fos_font_sm, 28, 40, "M" "\x80" "FILM", 46, 40);
-    if (h->batt >= 0)
-    {
-        batt_icon(nx + 20, 29, h->batt);
-        if (h->batt_exact)
-        {
-            snprintf(b, sizeof(b), "%d%%", h->batt);
-            text_gray(&fos_font_xs, nx + 48, 39, b, h->batt <= 10 ? 80 : 46, 16);
-        }
-    }
-    if (h->film)
-    {
-        int w = fos_text_w(&fos_font_lg, h->film, 0);
-        text_gray(&fos_font_lg, W - 28 - w, 46, h->film, 100, 0);
-    }
-    if (h->iso)
-    {
-        snprintf(b, sizeof(b), "ISO %d", h->iso);
-        int w = fos_text_w(&fos_font_sm, b, 24);
-        text_gray(&fos_font_sm, W - 28 - w, 74, b, 55, 24);
-    }
-    fill(28, 92, W - 56, 1, p->gray[18]);
-
-    /* three windows: shutter, aperture, frames */
-    static const char *const names[3] = { "SHUTTER", "APERTURE", "FRAME" };
-    const int col[3] = { 28, 268, 488 };
-    for (int i = 0; i < 3; i++)
-        text_gray(&fos_font_xs, col[i], 132, names[i], 40, 48);
-    seg_size(36, 64, 7, 12);
-    int ty = 150;
-    seg_text(col[0], ty, h->shutter, h->lit);
-    fos_format_fstop(b, sizeof(b), h->fstop);
-    int w = seg_text(col[1] + 22, ty, b, h->lit);
-    text_gray(&fos_font_md, col[1], ty + 62, "f", h->lit ? 70 : 30, 0);
-    (void) w;
-    if (h->finished)
-        seg_text(col[2], ty, h->blink ? "End" : "   ", 1);
-    else
-    {
-        snprintf(b, sizeof(b), "%d", h->frame);
-        int fw = seg_text(col[2], ty, b, 1);
-        snprintf(b, sizeof(b), "/%d", h->exposures);
-        text_gray(&fos_font_md, col[2] + fw + 4, ty + 62, b, 55, 0);
-    }
-    seg_size(15, 26, 3, 6);
-
+static void plate_meter(const struct fos_hud *h, const struct fos_hud_palette *p)
+{
+    char b[12];
     /* the meter: -2 .. +2 stops in thirds, the needle where the light is */
     int my = 286, mx0 = 120, mx1 = W - 120, mc = (mx0 + mx1) / 2, step = (mx1 - mx0) / 12;
     fill(mx0, my, mx1 - mx0, 1, p->gray[30]);
@@ -569,11 +591,11 @@ void fos_hud_plate_rows(uint8_t *buf, int pitch, int y0, int rows, const struct 
         {
             snprintf(b, sizeof(b), "%+d", t / 3);
             int tw = fos_text_w(&fos_font_xs, b, 0);
-            text_gray(&fos_font_xs, x - tw / 2, my + 30, b, 40, 0);
+            plate_label(&fos_font_xs, x - tw / 2, my + 30, b, 40, 0);
         }
     }
-    text_gray(&fos_font_xs, mx0 - 70, my + 5, "UNDER", 30, 24);
-    text_gray(&fos_font_xs, mx1 + 16, my + 5, "OVER", 30, 24);
+    plate_label(&fos_font_xs, mx0 - 70, my + 5, "UNDER", 30, 24);
+    plate_label(&fos_font_xs, mx1 + 16, my + 5, "OVER", 30, 24);
     if (h->lit && h->meter)
     {
         int thirds = h->want - h->fstop;            /* + : brighter than the aperture set wants (over) */
@@ -587,18 +609,93 @@ void fos_hud_plate_rows(uint8_t *buf, int pitch, int y0, int rows, const struct 
         }
     }
 
-    /* the frames left, like the marks on a film counter */
-    int n = h->exposures > 0 ? h->exposures : 36, done = h->finished ? n : h->frame - 1;
-    int fx = 28, fw = (W - 56) / n;
-    for (int i = 0; i < n; i++)
-        fill(fx + i * fw, 364, fw - 3 > 1 ? fw - 3 : 1, 10, i < done ? p->gray[60] : i == done ? p->red : p->gray[14]);
+}
+
+void fos_hud_plate_rows(uint8_t *buf, int pitch, int y0, int rows, const struct fos_hud *h, const struct fos_hud_palette *p)
+{
+    band(buf, pitch, y0, rows, p);
+    char b[24];
+    fill(0, 0, W, H, p->black);
+
+    /* the maker's plate: name, and the film loaded */
+    int nx = 28 + plate_label(&fos_font_sm, 28, 40, "M" "\x80" "FILM", 46, 40);
+    if (h->batt >= 0)
+    {
+        batt_icon(nx + 20, 29, h->batt);
+        if (h->batt_exact)
+        {
+            snprintf(b, sizeof(b), "%d%%", h->batt);
+            plate_label(&fos_font_xs, nx + 48, 39, b, h->batt <= 10 ? 80 : 46, 16);
+        }
+    }
+    if (h->film)
+    {
+        int w = fos_text_w(&fos_font_lg, h->film, 0);
+        plate_label(&fos_font_lg, W - 28 - w, 46, h->film, 100, 0);
+    }
+    if (h->iso)
+    {
+        snprintf(b, sizeof(b), "ISO %d", h->iso);
+        int w = fos_text_w(&fos_font_sm, b, 24);
+        plate_label(&fos_font_sm, W - 28 - w, 74, b, 55, 24);
+    }
+    fill(28, 92, W - 56, 1, p->gray[18]);
+
+    /* three windows: shutter, aperture, frames */
+    static const char *const names[3] = { "SHUTTER", "APERTURE", "FRAME" };
+    const int col[3] = { 28, 268, 488 };
+    for (int i = 0; i < 3; i++)
+        plate_label(&fos_font_xs, col[i], 132, names[i], 40, 48);
+    seg_size(36, 64, 7, 12);
+    int ty = 150;
+    readout(h, col[0], ty, h->shutter, h->lit, 1);
+    fos_format_fstop(b, sizeof(b), h->fstop);
+    readout(h, col[1] + 22, ty, b, h->lit, 1);
+    plate_label(&fos_font_md, col[1], ty + 62, "f", h->lit ? 70 : 30, 0);
+    if (h->finished)
+        readout(h, col[2], ty, h->blink ? "End" : "   ", 1, 1);
+    else
+    {
+        snprintf(b, sizeof(b), "%d", h->frame);
+        int fw = readout(h, col[2], ty, b, 1, 1);
+        if (h->digital)
+            unlimited_suffix(&fos_font_md, col[2] + fw + 4, ty + 62, 80);
+        else
+        {
+            snprintf(b, sizeof(b), "/%d", h->exposures);
+            plate_label(&fos_font_md, col[2] + fw + 4, ty + 62, b, 68, 0);
+        }
+    }
+    seg_size(15, 26, 3, 6);
+
+    if (!h->hide_meter) plate_meter(h, p);
+
+    if (!h->hide_strip && h->exposures > 0)
+    {
+        int n = h->exposures;
+        int done = h->finished ? n : h->digital ? h->frame : h->frame - 1;
+        done = fos_clamp(done, 0, n);
+        int fw = (W - 56) / n;
+        for (int i = 0; i < n; i++)
+            fill(28 + i * fw, 364, fw > 3 ? fw - 3 : 1, 10,
+                 i < done ? p->gray[60] : i == done ? p->red : p->gray[18]);
+        snprintf(b, sizeof(b), "%d shot   %d left", done, n - done);
+        if (h->roll_number)
+        {
+            char id[20];
+            snprintf(id, sizeof(id), "%s %03d", h->digital ? "Batch" : "Roll", h->roll_number);
+            int tw = fos_text_w(&fos_font_sm, id, 0);
+            plate_label(&fos_font_sm, W - 28 - tw, 398, id, 70, 0);
+        }
+        plate_label(&fos_font_sm, 28, 398, b, 70, 0);
+    }
     if (h->need_wind)
         text_led(&fos_font_mdb, 28, 420, "WIND ON", h->blink, 24);
 
     /* the way back to the film OS */
     const char *hint = FOS_KEY_TRASH "  Home     PLAY  Prints";
     int hw = fos_text_w(&fos_font_xs, hint, 24);
-    text_gray(&fos_font_xs, W - 28 - hw, H - 22, hint, 36, 24);
+    if (!h->hide_hints) plate_label(&fos_font_xs, W - 28 - hw, H - 22, hint, 36, 24);
     band(vr, vp, 0, H, p);
 }
 

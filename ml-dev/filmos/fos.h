@@ -101,12 +101,26 @@ enum
 
 /* ---------------------------------------------------------------- settings */
 
+enum { FOS_THEME_CLASSIC, FOS_THEME_OCEAN, FOS_THEME_FOREST, FOS_THEME_VIOLET,
+       FOS_THEME_SUNSET, FOS_THEME_SILVER, FOS_THEME_COUNT };
+enum { FOS_FONT_SEGMENT, FOS_FONT_BARLOW, FOS_FONT_MATRIX, FOS_FONT_COMPACT, FOS_READOUT_FONTS };
+enum { FOS_START_DIRECT = 0 };
+enum { FOS_BASIC, FOS_REALISTIC, FOS_DIGITAL };
+#define FOS_BATCH_FRAMES 36
+#if defined(CONFIG_60D_111) || defined(FOS_SIMULATOR)
+#define FOS_DIGITAL_CAMERA 1
+#define FOS_MODE_COUNT 3
+#else
+#define FOS_DIGITAL_CAMERA 0
+#define FOS_MODE_COUNT 2
+#endif
+
 enum
 {
     FS_HUD, FS_LEDS, FS_FOCUS, FS_WIND,
     FS_APKEYS, FS_LENS_WIDE, FS_FSTOP,
     FS_STARTUP, FS_PLAYLOCK, FS_BOOTANIM, FS_DEBUG,
-    FS_MODE,            /* film mode: 0 Basic (a finished roll goes straight to the darkroom), 1 Realistic (rewind it first) */
+    FS_MODE,            /* FOS_BASIC, FOS_REALISTIC, or FOS_DIGITAL on 60D.111 */
     FS_FILM, FS_EXP,
     FS_SCR_STD,         /* screen colour: 0 Canon's conversion, 1 Rec.709 */
     FS_SCR_SAT, FS_SCR_WARM, FS_SCR_BRIGHT,     /* -FOS_SCR_STEPS..FOS_SCR_STEPS */
@@ -123,6 +137,8 @@ enum
     FS_FADE,            /* the short fade between screens (shelf, darkroom, prints); 0: every screen changes at once */
     FS_CANON_OFF,       /* Canon's own LiveView graphics kept off the viewfinder (its exposure scale drew over
                            the HUD, #67); the port answers -1 where that is always so: not shown */
+    FS_LIGHT, FS_THEME, FS_PLATE_FONT, FS_PLATE_INK, FS_PLATE_BATT, FS_PLATE_METER, FS_PLATE_STRIP, FS_PLATE_HINTS,
+    FS_LV_LIGHT, FS_PLATE_LIGHT, FS_LV_FONT, FS_LV_THEME, FS_PLATE_THEME,
     FS_COUNT
 };
 #define FOS_SCR_STEPS 6
@@ -145,6 +161,7 @@ enum
     FA_CANON_MENU,      /* leave and open Canon's menu */
     FA_BUSY,            /* a = 1: long work (developing) begins, keep the camera awake; 0: done */
     FA_DIM,             /* a = 1: the screen's backlight to its lowest while the camera works by itself; 0: back */
+    FA_NEXT_BATCH,      /* start another Digital batch with the same stock */
 };
 
 /* the films loaded last (FS_RECENT), newest first */
@@ -240,6 +257,9 @@ struct fos_hud
     int style;                  /* FOS_HUD_* */
     int flash;                  /* something just happened (a frame, the aperture, the wind): the clean
                                    viewfinder shows its count while this is set */
+    int roll_number;
+    int digital;                /* frame counts completed shots in this batch */
+    int readout_font, hide_meter, hide_strip, hide_hints;
     int batt, batt_exact;       /* as fos_port_battery; batt < 0: not shown */
 };
 

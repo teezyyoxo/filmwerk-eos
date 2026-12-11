@@ -66,6 +66,7 @@
 #include "filmroll.h"
 #include "fos.h"
 #include "fos_dev.h"
+#include "fos_roll_ids.h"
 
 #include <stdarg.h>
 
@@ -84,7 +85,7 @@ static CONFIG_INT("filmroll.playlock",  play_lock,        1);
 static CONFIG_INT("filmroll.startup",   startup_picker,   2);   /* 0 off, 1 when no film, 2 always */
 static CONFIG_INT("filmroll.bootanim",  boot_anim,        1);
 static CONFIG_INT("filmroll.debug",     debug_log,        1);
-static CONFIG_INT("filmroll.mode",      film_mode,        0);   /* 0 Basic, 1 Realistic (FS_MODE) */
+static CONFIG_INT("filmroll.mode",      film_mode,        0);   /* FOS_BASIC, FOS_REALISTIC, FOS_DIGITAL */
 static CONFIG_INT("filmroll.lens_wide", lens_widest,      6);   /* index into fos_fstops: f/1.8 */
 static CONFIG_INT("filmroll.fstop",     manual_fstop,     6);
 static CONFIG_INT("filmroll.ap_keys",   aperture_keys,    0);   /* 0 wheel in Av, 1 up/down, 2 menu only */
@@ -103,6 +104,20 @@ static CONFIG_INT("filmroll.fade",      page_fade,        1);   /* the short fad
 static CONFIG_INT("filmroll.canon_off", canon_hidden,     0);   /* the EOS M: Canon's LiveView graphics kept off the HUD (#67) */
 
 /* roll state, kept across power cycles */
+static CONFIG_INT("filmroll.light_mode", light_mode, 0);
+static CONFIG_INT("filmroll.lv_light", lv_light, -1);
+static CONFIG_INT("filmroll.plate_light", plate_light, -1);
+static CONFIG_INT("filmroll.lv_theme", lv_theme, -1);
+static CONFIG_INT("filmroll.plate_theme", plate_theme, -1);
+static CONFIG_INT("filmroll.lv_font", lv_font, 0);
+static CONFIG_INT("filmroll.colour_theme", colour_theme, 0);
+static CONFIG_INT("filmroll.plate_font", plate_font, 0);
+static CONFIG_INT("filmroll.plate_ink", plate_ink, 0);
+static CONFIG_INT("filmroll.plate_batt", plate_batt, 1);
+static CONFIG_INT("filmroll.plate_meter", plate_meter, 1);
+static CONFIG_INT("filmroll.plate_strip", plate_strip, 1);
+static CONFIG_INT("filmroll.plate_hints", plate_hints, 1);
+
 static CONFIG_INT("filmroll.loaded",    roll_loaded,      0);
 static CONFIG_INT("filmroll.roll",      roll_number,      0);
 static CONFIG_INT("filmroll.roll_film", roll_film,        0);
@@ -113,11 +128,13 @@ static CONFIG_INT("filmroll.logdir",    roll_folder,      0);
 static CONFIG_INT("filmroll.needwind",  need_wind,        0);
 
 static char log_path[64];
+static struct semaphore *capture_lock;
 
 static volatile int leds_until = 0;     /* keep LEDs lit until this ms clock */
 static volatile int hud_dirty = 1;
 
-#define ROLL_FINISHED (roll_loaded && frames_shot >= roll_exposures)
+#define DIGITAL (FOS_MODE_COUNT > FOS_DIGITAL && film_mode == FOS_DIGITAL)
+#define ROLL_FINISHED (!DIGITAL && roll_loaded && frames_shot >= roll_exposures)
 #define ROLL_IN_PROGRESS (roll_loaded && frames_shot < roll_exposures)
 
 static volatile int end_due = 0;        /* the roll was just finished: ms when to ask about it */
@@ -209,7 +226,7 @@ static void update_log_path()
              roll_number);
 }
 
-static void log_append(const char *text)
+static int log_append(const char *text)
 {
     /* At start-up, filmroll_init runs before the settings are loaded (it logs
      * "roll 0 loaded 0"), so the path wasn't set, and frames shot after a
@@ -220,10 +237,13 @@ static void log_append(const char *text)
     if (!f)
     {
         NotifyBox(3000, "filmroll: can't write %s", log_path);
-        return;
+        return 0;
     }
-    my_fprintf(f, "%s", text);
+    int len = strlen(text);
+    int written = FIO_WriteFile(f, text, len);
     FIO_CloseFile(f);
+    if (written != len) NotifyBox(3000, "filmroll: short write to %s", log_path);
+    return written == len;
 }
 
 static void format_now(char *buf, int size)
@@ -235,21 +255,21 @@ static void format_now(char *buf, int size)
              now.tm_hour, now.tm_min, now.tm_sec);
 }
 
-static void write_header(const char *note)
+static int write_header(const char *note)
 {
     char when[32];
     char header[320];
     format_now(when, sizeof(when));
     snprintf(header, sizeof(header),
              "# ML film mode roll log (filmroll module)%s\n"
-             "roll = %03d\nfilm = %s\nexposures = %d\nloaded = %s\n\n",
-             note, roll_number, fos_films[COERCE(roll_film, 0, fos_nfilms - 1)].key, roll_exposures, when);
-    log_append(header);
+             "roll = %03d\nfilm = %s\nexposures = %d\nloaded = %s\n%s\n",
+             note, roll_number, fos_films[COERCE(roll_film, 0, fos_nfilms - 1)].key, roll_exposures, when, DIGITAL ? "mode = Digital\n" : "");
+    return log_append(header);
 }
 
 /* the roll page wants the loading time and the last frames: after a power
  * cycle they only exist in the log, so read them back once */
-static void read_back_log()
+static void read_back_log(int recover_cursor)
 {
     recent_valid = 1;
     nrecent = 0;
@@ -291,6 +311,13 @@ static void read_back_log()
                 tok[n++] = p;
                 while (*p && *p != ' ') p++;
                 if (*p) *p++ = 0;
+            }
+            if (recover_cursor && next && n == 5 && strlen(tok[1]) == 12 &&
+                !strcmp(tok[1] + 8, ".CR2") && atoi(tok[0]) == frames_shot + 1 &&
+                frames_shot < FOS_BATCH_FRAMES)
+            {
+                frames_shot++;
+                last_file_number = atoi(tok[1] + 4);
             }
             if (n >= 4)
             {
@@ -468,19 +495,147 @@ static void step_manual_fstop(int dir)
 
 /* ---------------------------------------------------------------- rolls */
 
+#if FOS_DIGITAL_CAMERA
+/* Roll IDs belong to the whole card. A counter reset or a new Canon folder
+ * must not attach new frames to a different batch's existing prints. */
+static struct fos_roll_ids occupied;
+static int ids_ready;
+
+static int index_log(void *ctx, const char *name, int dir)
+{
+    if (!dir && strlen(name) == 12 && !strncmp(name, "ROLL_", 5) &&
+        (!strcmp(name + 8, ".TXT") || !strcmp(name + 8, ".txt")))
+    {
+        int n = atoi(name + 5);
+        if (n > 0 && n <= 999) fos_roll_mark(&occupied, n);
+    }
+    return 1;
+}
+
+static int index_folder(void *ctx, const char *name, int dir)
+{
+    if (dir && strlen(name) == 8 && name[0] >= '1' && name[0] <= '9')
+    {
+        char path[64];
+        snprintf(path, sizeof(path), "%sDCIM/%s", fos_port_card(), name);
+        if (fos_port_list(path, index_log, 0) < 0) *(int *)ctx = 0;
+    }
+    return 1;
+}
+
+static int index_card()
+{
+    if (ids_ready) return 1;
+    char path[32];
+    int complete = 1;
+    snprintf(path, sizeof(path), "%sDCIM", fos_port_card());
+    if (fos_port_list(path, index_folder, &complete) < 0 || !complete) return 0;
+    ids_ready = 1;
+    return 1;
+}
+#endif
+
+#if FOS_DIGITAL_CAMERA
+/* The active batch is committed before its first frame. On restart its
+ * closed log records supply the frame count and Canon file cursor. The
+ * older slot survives an interrupted write to the newer one. */
+struct batch_state
+{
+    uint32_t magic, generation, mode, loaded, number, folder, film, exposures, file, check;
+};
+static uint32_t generation;
+
+static uint32_t batch_check(const struct batch_state *s)
+{
+    const uint8_t *p = (const uint8_t *)s;
+    uint32_t hash = 2166136261u;
+    for (unsigned i = 0; i < sizeof(*s) - sizeof(s->check); i++)
+        hash = (hash ^ p[i]) * 16777619u;
+    return hash;
+}
+
+static void batch_path(char *path, int size, unsigned slot)
+{
+    snprintf(path, size, "%sML/SETTINGS/DIGITAL%d.BIN", fos_port_card(), (int)(slot & 1));
+}
+
+static int save_batch(int loaded, int file)
+{
+    struct batch_state s = { 0x44494731, generation + 1, film_mode, loaded,
+                             roll_number, roll_folder, roll_film, roll_exposures, file, 0 };
+    s.check = batch_check(&s);
+    char path[64];
+    batch_path(path, sizeof(path), s.generation);
+    void *out = fos_port_open(path, 1);
+    int ok = out && fos_port_write(out, &s, sizeof(s)) == sizeof(s);
+    if (out) fos_port_close(out);
+    if (ok) generation = s.generation;
+    else NotifyBox(3000, "Cannot save film state. Check card.");
+    return ok;
+}
+
+static void restore_batch()
+{
+    struct batch_state best = { 0 };
+    for (unsigned slot = 0; slot < 2; slot++)
+    {
+        char path[64];
+        batch_path(path, sizeof(path), slot);
+        void *in = fos_port_open(path, 0);
+        if (!in) continue;
+        struct batch_state s;
+        int n = fos_port_read(in, &s, sizeof(s));
+        fos_port_close(in);
+        if (n == sizeof(s) && s.magic == 0x44494731 && s.check == batch_check(&s) &&
+            s.generation > best.generation) best = s;
+    }
+    generation = best.generation;
+    if (!generation || (best.mode != FOS_DIGITAL && !DIGITAL)) return;
+    film_mode = best.mode;
+    roll_loaded = best.loaded;
+    roll_number = best.number;
+    roll_folder = best.folder;
+    film_sel = roll_film = best.film;
+    roll_exposures = best.exposures;
+    last_file_number = (int)best.file;
+    frames_shot = need_wind = end_due = 0;
+    if (roll_loaded)
+    {
+        update_log_path();
+        read_back_log(1);
+        if (!loaded_at[0] || roll_film < 0 || roll_film >= fos_nfilms)
+        {
+            roll_loaded = 0;
+            NotifyBox(4000, "Batch log missing. Select film to resume.");
+        }
+    }
+}
+#endif
+
 /* start a roll: state and log now, camera settings once the film OS has
  * let go of the screen (apply_film blocks for a while) */
-static void load_roll(int film, int exposures)
+static int load_roll(int film, int exposures, int folder, int file_number)
 {
-    roll_film = COERCE(film, 0, fos_nfilms - 1);
-    roll_exposures = exposures;
-    roll_folder = get_shooting_card()->folder_number;
+    int old_number = roll_number, old_folder = roll_folder;
+    int old_film = roll_film, old_exp = roll_exposures;
+#if FOS_DIGITAL_CAMERA
+    if (!index_card())
+    {
+        NotifyBox(3000, "Cannot read DCIM. Check card.");
+        return 0;
+    }
+#endif
+    roll_folder = folder;
 
     /* next roll number whose log doesn't exist yet, so a reset counter
      * (new settings file, card from another camera) never mixes two rolls */
-    for (int tries = 0; tries < 999; tries++)
+    int tries;
+    for (tries = 0; tries < 999; tries++)
     {
         roll_number = roll_number % 999 + 1;
+#if FOS_DIGITAL_CAMERA
+        if (fos_roll_used(&occupied, roll_number)) continue;
+#endif
         update_log_path();
         if (!is_file(log_path))
         {
@@ -496,12 +651,30 @@ static void load_roll(int film, int exposures)
             break;
         }
     }
+    roll_film = COERCE(film, 0, fos_nfilms - 1);
+    roll_exposures = DIGITAL ? FOS_BATCH_FRAMES : exposures;
+    int ok = tries < 999 && write_header("");
+#if FOS_DIGITAL_CAMERA
+    if (ok && DIGITAL) ok = save_batch(1, file_number);
+#endif
+    if (!ok)
+    {
+        roll_number = old_number;
+        roll_folder = old_folder;
+        roll_film = old_film;
+        roll_exposures = old_exp;
+        update_log_path();
+        NotifyBox(3000, "Film log unavailable. Check card.");
+        return 0;
+    }
+#if FOS_DIGITAL_CAMERA
+    fos_roll_mark(&occupied, roll_number);
+#endif
     frames_shot = 0;
     need_wind = 0;
-    last_file_number = get_shooting_card()->file_number;
+    last_file_number = file_number;
     roll_loaded = 1;
-    update_log_path();
-    write_header("");
+    end_due = 0;
 
     char when[32];
     format_now(when, sizeof(when));
@@ -511,6 +684,7 @@ static void load_roll(int film, int exposures)
 
     hud_dirty = 1;
     dbg("roll %03d loaded: %s, %d exp", roll_number, fos_films[COERCE(roll_film, 0, fos_nfilms - 1)].key, roll_exposures);
+    return 1;
 }
 
 static void rewind_roll()
@@ -526,24 +700,33 @@ static void rewind_roll()
     dbg("roll %03d rewound at %d/%d", roll_number, frames_shot, roll_exposures);
 }
 
-static void record_frame(int file_number)
+static int record_frame(int file_number, int folder)
 {
+    if (DIGITAL && (frames_shot >= roll_exposures || folder != roll_folder))
+    {
+        if (!load_roll(roll_film, FOS_BATCH_FRAMES, folder, last_file_number)) return 0;
+    }
+    else if (folder != roll_folder)
+    {
+        roll_folder = folder;
+        update_log_path();
+        write_header(" - continued from the previous DCIM folder");
+    }
     if (frames_shot >= roll_exposures)
     {
         beep();
-        return;
+        return 1;
     }
-
-    frames_shot++;
 
     char when[32];
     char aperture[8];
     char line[112];
     format_now(when, sizeof(when));
     fos_format_fstop(aperture, sizeof(aperture), current_fstop());
-    snprintf(line, sizeof(line), "%d  %s%04d.CR2  %s  f/%s\n",
-             frames_shot, get_file_prefix(), file_number, when, aperture);
-    log_append(line);
+    snprintf(line, sizeof(line), "%s%d  %s%04d.CR2  %s  f/%s\n",
+             DIGITAL ? "\n" : "", frames_shot + 1, get_file_prefix(), file_number, when, aperture);
+    if (!log_append(line)) return 0;
+    frames_shot++;
 
     /* the warning at loading is easy to miss, and then a whole roll can't
      * be developed: say it with each frame */
@@ -564,16 +747,18 @@ static void record_frame(int file_number)
     leds_until = get_ms_clock() + 2500;
     hud_dirty = 1;
 
+    if (DIGITAL) return 1;
     if (frames_shot == roll_exposures)
     {
         need_wind = 0;
         beep_times(2);
         end_due = get_ms_clock() + 1500;        /* then ask: develop it now? */
-        return;
+        return 1;
     }
 
     if (wind_mode)
         need_wind = 1;
+    return 1;
 }
 
 /* log every new file number since the last poll */
@@ -587,34 +772,34 @@ static void poll_frames()
         return;
 
     int prev = last_file_number;
-    last_file_number = now;
 
     int count = now - prev;
     if (count < 0)
         count += 9999;                  /* IMG_9999 -> IMG_0001 */
-    if (prev < 0 || count > 50)
-        return;                         /* card swap or counter reset: just resync */
+    int folder = get_shooting_card()->folder_number;
+    int reset = now < prev && (folder != roll_folder + 1 || count > 9999 / 2);
+    if (prev < 0 || (DIGITAL ? reset : count > 50))
+    {
+        last_file_number = now;
+        return;
+    }
 
     /* Canon started a new folder; start a log there too so each folder
      * develops on its own (frame numbers keep counting). It does that when
      * the file number goes past 9999, so the files up to IMG_9999 of this
      * batch are still in the old folder, and go in its log (#17). */
-    int folder = get_shooting_card()->folder_number;
     int first_new = folder == roll_folder ? count + 1   /* none */
                   : now < prev ? 9999 - prev + 1        /* the first after IMG_9999 */
                   : 1;
 
     last_shot_ms = get_ms_clock();
     dbg("frames: file %d -> %d, logging %d", prev, now, count);
+    int old_folder = roll_folder;
     for (int i = 1; i <= count; i++)
     {
-        if (i == first_new)
-        {
-            roll_folder = folder;
-            update_log_path();
-            write_header(" - continued from the previous DCIM folder");
-        }
-        record_frame((prev + i - 1) % 9999 + 1);
+        int file = (prev + i - 1) % 9999 + 1;
+        if (!record_frame(file, i < first_new ? old_folder : folder)) break;
+        last_file_number = file;
     }
 }
 
@@ -676,7 +861,7 @@ static void palette_ours()
         else
         {
             const uint8_t *c = i <= photo_n ? photo_pal[i - 1] :
-                               i >= FOS_FIXED_BASE && i < FOS_FIXED_BASE + FOS_FIXED_N ? fos_fixed_rgb[i - FOS_FIXED_BASE] : 0;
+                               i >= FOS_FIXED_BASE && i < FOS_FIXED_BASE + FOS_FIXED_N ? fos_overlay_rgb[i - FOS_FIXED_BASE] : 0;
             uint32_t rgb = c ? (uint32_t) (c[0] * photo_k >> 8) << 16 | (uint32_t) (c[1] * photo_k >> 8) << 8 | (uint32_t) (c[2] * photo_k >> 8) : 0;
             entry = opaque | fos_screen_yuv_rgb(rgb, white_y, scr_std, scr_sat, scr_warm, scr_bright);
         }
@@ -1256,10 +1441,11 @@ void fos_port_free(void *p)
 
 void fos_port_roll(struct fos_roll *r)
 {
+    take_semaphore(capture_lock, 0);
     if (roll_loaded && !recent_valid)
     {
         update_log_path();
-        read_back_log();
+        read_back_log(0);
     }
     memset(r, 0, sizeof(*r));
     r->loaded = roll_loaded;
@@ -1276,6 +1462,7 @@ void fos_port_roll(struct fos_roll *r)
         memcpy(r->recent[i].time, recent[i].time, sizeof(r->recent[i].time));
         memcpy(r->recent[i].fstop, recent[i].fstop, sizeof(r->recent[i].fstop));
     }
+    give_semaphore(capture_lock);
 }
 
 /* Screen orientation on the swivel screens (60D, 600D, 650D, 700D, 70D, #49).
@@ -1333,6 +1520,19 @@ static int *setting_var(int s)
 {
     switch (s)
     {
+        case FS_LIGHT: return &light_mode;
+        case FS_LV_LIGHT: return &lv_light;
+        case FS_PLATE_LIGHT: return &plate_light;
+        case FS_PLATE_THEME: return &plate_theme;
+        case FS_LV_THEME: return &lv_theme;
+        case FS_LV_FONT: return &lv_font;
+        case FS_THEME: return &colour_theme;
+        case FS_PLATE_FONT: return &plate_font;
+        case FS_PLATE_INK: return &plate_ink;
+        case FS_PLATE_BATT: return &plate_batt;
+        case FS_PLATE_METER: return &plate_meter;
+        case FS_PLATE_STRIP: return &plate_strip;
+        case FS_PLATE_HINTS: return &plate_hints;
         case FS_HUD:        return &hud_enabled;
         case FS_LEDS:       return &leds_on_half;
         case FS_FOCUS:      return &focus_screen;
@@ -1367,6 +1567,8 @@ static int *setting_var(int s)
 int fos_port_get(int s)
 {
     int *v = setting_var(s);
+    if (s == FS_PLATE_FONT && FOS_LV_ONLY) return -1;
+    if (s == FS_MODE) return COERCE(film_mode, FOS_BASIC, FOS_MODE_COUNT - 1);
     if (s == FS_FSTOP) return current_fstop();
     if (s == FS_SCR_FLIP && !CAN_FLIP) return -1;
     if (s == FS_EXPSIM) return expsim_get();
@@ -1380,7 +1582,30 @@ int fos_port_get(int s)
 void fos_port_set(int s, int value)
 {
     int *v = setting_var(s);
-    if (v) *v = value;
+    if (s == FS_MODE && value != film_mode)
+    {
+        if (value < FOS_BASIC || value >= FOS_MODE_COUNT) return;
+        take_semaphore(capture_lock, 0);
+        int old_mode = film_mode;
+        poll_frames();
+        film_mode = value;
+        if (roll_loaded && (DIGITAL || old_mode == FOS_DIGITAL) &&
+            !load_roll(roll_film, fos_exposure_choices[COERCE(exp_sel, 0, FOS_NEXP - 1)],
+                       get_shooting_card()->folder_number, last_file_number))
+            film_mode = old_mode;
+#if FOS_DIGITAL_CAMERA
+        else if ((old_mode == FOS_DIGITAL || (DIGITAL && !roll_loaded)) &&
+                 !save_batch(roll_loaded, last_file_number))
+        {
+            /* A failed exit must not let the old checkpoint revive a
+             * superseded Digital batch on the next boot. */
+            film_mode = old_mode;
+            restore_batch();
+        }
+#endif
+        give_semaphore(capture_lock);
+    }
+    else if (v) *v = value;
     hud_dirty = 1;
     if (s == FS_SCR_FLIP) flip_step(1);
     if (s == FS_EXPSIM) expsim_due = 1;
@@ -1440,12 +1665,25 @@ void fos_port_action(int action, int a, int b)
     switch (action)
     {
         case FA_LOAD:
-            if (ROLL_IN_PROGRESS) rewind_roll();
-            load_roll(a, fos_exposure_choices[COERCE(b, 0, FOS_NEXP - 1)]);
-            ui_after |= AFTER_APPLY;
+            take_semaphore(capture_lock, 0);
+            poll_frames();
+            if (ROLL_IN_PROGRESS && !DIGITAL) rewind_roll();
+            if (load_roll(a, fos_exposure_choices[COERCE(b, 0, FOS_NEXP - 1)],
+                          get_shooting_card()->folder_number, get_shooting_card()->file_number))
+                ui_after |= AFTER_APPLY;
+            give_semaphore(capture_lock);
+            break;
+        case FA_NEXT_BATCH:
+            take_semaphore(capture_lock, 0);
+            poll_frames();
+            if (DIGITAL && roll_loaded && roll_number == a && frames_shot)
+                load_roll(roll_film, FOS_BATCH_FRAMES, get_shooting_card()->folder_number, last_file_number);
+            give_semaphore(capture_lock);
             break;
         case FA_REWIND:
+            take_semaphore(capture_lock, 0);
             rewind_roll();
+            give_semaphore(capture_lock);
             break;
         case FA_BUSY:
             if (a && !dev_busy) powersave_prohibit();
@@ -1571,15 +1809,32 @@ int filmroll_overlays_active()
 /* the HUD draws with Canon's palette */
 static struct fos_hud_palette hud_pal;
 
-static void hud_palette_init()
+static void hud_palette_init(int plate)
 {
     hud_pal.clear = COLOR_EMPTY;
-    hud_pal.black = COLOR_BLACK;
-    hud_pal.white = COLOR_WHITE;
-    hud_pal.red = COLOR_RED;
-    hud_pal.dark_red = COLOR_DARK_RED;
+    int light = (plate ? plate_light : lv_light) == 1;
+    int ink = plate ? plate_ink : 0;
+    int theme = plate ? plate_theme : lv_theme;
+    hud_pal.black = light ? COLOR_WHITE : COLOR_BLACK;
+    hud_pal.white = light ? COLOR_BLACK : COLOR_WHITE;
+    hud_pal.red = light ? COLOR_DARK_RED : COLOR_RED;
+    if (ink == 3) hud_pal.red = hud_pal.white;
+    else if (ink == 2 || (!ink && theme == FOS_THEME_OCEAN))
+        hud_pal.red = light ? COLOR_BLUE : COLOR_CYAN;
+    else if (!ink && theme == FOS_THEME_FOREST)
+        hud_pal.red = light ? COLOR_GREEN2 : COLOR_GREEN1;
+    else if (!ink && theme == FOS_THEME_VIOLET) hud_pal.red = COLOR_MAGENTA;
+    else if (!ink && theme == FOS_THEME_SUNSET) hud_pal.red = COLOR_ORANGE;
+    else if (!ink && theme == FOS_THEME_SILVER) hud_pal.red = hud_pal.white;
+
+    /* Canon's palette differs by body. Fall back to solid ink if its
+     * chosen swatch is too close to the background. */
+    int luma = (LCD_Palette[3 * hud_pal.red + 2] >> 16) & 255;
+    if ((light && luma > 95) || (!light && luma < 75))
+        hud_pal.red = hud_pal.white;
+    hud_pal.dark_red = hud_pal.red;
     for (int i = 0; i <= 100; i++)
-        hud_pal.gray[i] = COLOR_GRAY(i);
+        hud_pal.gray[i] = COLOR_GRAY(light ? 100 - i : i);
 }
 
 /* the shutter speed as the LEDs show it: 1/125 is 125, slow ones keep the " */
@@ -1778,7 +2033,14 @@ static void hud_draw(int lit, int blink, int plate, int all, int only_stale)
         h.want = h.fstop + (ev8 * 3 + (ev8 >= 0 ? 4 : -4)) / 8;
     }
     shutter_led(h.shutter, sizeof(h.shutter));
-    h.frame = frames_shot + 1;
+    hud_palette_init(plate);
+    h.digital = DIGITAL;
+    h.roll_number = roll_number;
+    h.readout_font = plate ? plate_font : lv_font;
+    h.hide_meter = !plate_meter;
+    h.hide_strip = !plate_strip;
+    h.hide_hints = !plate_hints;
+    h.frame = DIGITAL ? frames_shot : frames_shot + 1;
     h.exposures = roll_exposures;
     h.finished = ROLL_FINISHED;
     h.need_wind = need_wind;
@@ -1787,7 +2049,7 @@ static void hud_draw(int lit, int blink, int plate, int all, int only_stale)
     h.iso = fos_films[COERCE(roll_film, 0, fos_nfilms - 1)].box_iso;
     h.style = COERCE(hud_style, 0, FOS_HUD_STYLES - 1);
     h.flash = get_ms_clock() - leds_until < 0;
-    h.batt = hud_batt ? fos_port_battery(&h.batt_exact) : -1;
+    h.batt = (plate ? plate_batt : hud_batt) ? fos_port_battery(&h.batt_exact) : -1;
     int put = hud_put(&h, plate, all, only_stale);
 #if !FOS_LV_ONLY
     if (put < 0 && plate) plate_sums();
@@ -2164,10 +2426,11 @@ void filmroll_menu_requested()
 
 static void filmroll_init()
 {
+    capture_lock = create_named_semaphore("film capture", 1);
     if (roll_loaded)
         update_log_path();
     fos_ui_init();
-    hud_palette_init();
+    hud_pal.clear = COLOR_EMPTY;
     dbg("init: M-Film " MFILM_VERSION ", fork build %s %s, roll %d loaded %d shot %d/%d, startup %d hud %d",
         __DATE__, __TIME__, roll_number, roll_loaded, frames_shot, roll_exposures,
         startup_picker, hud_enabled);
@@ -2226,6 +2489,9 @@ static void load_films()
 /* the film OS is the camera's start screen */
 static void startup_task()
 {
+    /* Direct startup never requests Canon's menu GUI mode. The regular
+     * shooting loop draws the HUD when its display becomes ready. */
+    if (startup_picker == FOS_START_DIRECT) return;
     /* wait (up to ~15 s) for ML to finish booting and LiveView to settle */
     for (int i = 0; i < 150; i++)
     {
@@ -2243,7 +2509,7 @@ static void startup_task()
         dbg("startup: not on the shooting screen, film OS skipped");
         return;
     }
-    int shelf = startup_picker == 2 || (startup_picker == 1 && !ROLL_IN_PROGRESS);
+    int shelf = !(DIGITAL && roll_loaded) && (startup_picker == 2 || (startup_picker == 1 && !ROLL_IN_PROGRESS));
     if (boot_anim && startup_picker)
         open_ui(shelf ? FOS_OPEN_BOOT : FOS_OPEN_BOOT_LV);
     else if (shelf)
@@ -2257,19 +2523,34 @@ static void filmroll_task()
 {
     while (!ml_started)
         msleep(100);
+    /* Config is loaded now. Seed each new preference from the old shared
+     * setting on upgrade, before opening the UI or drawing either HUD. */
+    if (lv_light < 0) lv_light = light_mode == 1;
+    if (plate_light < 0) plate_light = light_mode == 1;
+    if (lv_theme < 0) lv_theme = COERCE(colour_theme, 0, FOS_THEME_COUNT - 1);
+    if (plate_theme < 0) plate_theme = COERCE(colour_theme, 0, FOS_THEME_COUNT - 1);
     dbg("main: started");
 
     load_fonts();
     load_films();
+    if (film_mode < FOS_BASIC || film_mode >= FOS_MODE_COUNT) film_mode = FOS_BASIC;
     dbg("read: %s", card_buffer() ? "card buffer ready" : "no card buffer: the darkroom can't read the card");
     screen_dim_recover();
+#if FOS_DIGITAL_CAMERA
+    take_semaphore(capture_lock, 0);
+    restore_batch();
+    give_semaphore(capture_lock);
+#endif
     startup_task();
+    if (DIGITAL && roll_loaded && !film_movie_mode()) apply_film(roll_film);
     film_capture_check();
 
     int last_alive = 0;
     TASK_LOOP
     {
+        take_semaphore(capture_lock, 0);
         poll_frames();
+        give_semaphore(capture_lock);
 
         /* the roll has just been finished: once the camera is quiet, ask
          * whether to develop it now or load a new one first */

@@ -39,6 +39,7 @@ static struct ev evs[256];
 static int nev, next_ev, end_t = 4000;
 
 static int settings[FS_COUNT] = {
+    [FS_PLATE_BATT] = 1, [FS_PLATE_METER] = 1, [FS_PLATE_STRIP] = 1, [FS_PLATE_HINTS] = 1,
     [FS_HUD] = 1, [FS_LEDS] = 1, [FS_FOCUS] = 1, [FS_WIND] = 1,
     [FS_APKEYS] = 0, [FS_LENS_WIDE] = 6, [FS_FSTOP] = 10,
     [FS_STARTUP] = 2, [FS_PLAYLOCK] = 1, [FS_BOOTANIM] = 1, [FS_DEBUG] = 0, [FS_MODE] = 0,
@@ -174,7 +175,7 @@ void fos_port_photo(const uint8_t (*pal)[3], int n, int k)
     for (int i = 1; i < 255; i++)
     {
         const uint8_t *c = i <= n ? pal[i - 1] : i >= FOS_FIXED_BASE && i < FOS_FIXED_BASE + FOS_FIXED_N ?
-                           fos_fixed_rgb[i - FOS_FIXED_BASE] : (const uint8_t *) "\0\0\0";
+                           fos_overlay_rgb[i - FOS_FIXED_BASE] : (const uint8_t *) "\0\0\0";
         uint32_t rgb = (uint32_t) (c[0] * k >> 8) << 16 | (uint32_t) (c[1] * k >> 8) << 8 | (uint32_t) (c[2] * k >> 8);
         cur_pal[i] = settings[FS_SCR_STD] == 1 ? rgb :
             fos_screen_rgb(fos_screen_yuv_rgb(rgb, 235, 0, settings[FS_SCR_SAT], settings[FS_SCR_WARM], settings[FS_SCR_BRIGHT]), 235);
@@ -208,9 +209,15 @@ void fos_port_action(int a, int x, int y)
     fprintf(stderr, "[%6d ms] action %d (%d, %d)\n", now_ms, a, x, y);
     if (a == FA_LOAD)
     {
-        roll.loaded = 1; roll.number++; roll.film = x; roll.exposures = fos_exposure_choices[y];
+        roll.loaded = 1; roll.number++; roll.film = x; roll.exposures = ui_digital() ? FOS_BATCH_FRAMES : fos_exposure_choices[y];
         roll.shot = 0; roll.nrecent = 0;
         strcpy(roll.loaded_at, "2026-10-22 09:41");
+    }
+    if (a == FA_NEXT_BATCH && ui_digital() && roll.loaded && roll.number == x && roll.shot)
+    {
+        roll.number++;
+        roll.shot = roll.nrecent = 0;
+        roll.exposures = FOS_BATCH_FRAMES;
     }
     if (a == FA_REWIND) roll.loaded = 0;
     if (a == FA_BUSY) fprintf(stderr, "[%6d ms] %s\n", now_ms, x ? "busy: developing" : "busy: done");
