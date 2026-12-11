@@ -126,6 +126,7 @@ extern struct fos_font fos_font_xs_fine, fos_font_sm_fine, fos_font_mdb_fine;
 #define T_BULLET    "\x87"
 #define T_LSAQUO    "\x88"      /* single angle quotes */
 #define T_RSAQUO    "\x89"
+#define FOS_GLYPH_E_DIAERESIS 0x8A  /* UTF-8 ë in input, one slot in the font file */
 
 /* 0x00RRGGBB for each palette index we own (1..254) */
 extern uint32_t fos_pal[256];

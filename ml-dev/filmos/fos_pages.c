@@ -376,7 +376,7 @@ static const char *const flip_choices[] = { "Auto", "Normal", "Upside down", "Mi
 static const char *const size_choices[] = { "Small", "Medium", "Large" };
 
 static const char *const light_choices[] = { "Dark", "Light" };
-static const char *const theme_choices[] = { "Classic", "Ocean", "Forest", "Violet", "Sunset", "Silver" };
+static const char *const theme_choices[] = { "Classic", "Ocean", "Forest", "Violet", "Sunset", "Silver", FOS_NAME };
 static const char *const font_choices[] = { "Seven-segment", "Barlow Condensed", "Dot matrix", "Barlow Compact" };
 static const char *const lv_font_choices[] = { "Seven-segment", "Barlow Semibold", "Dot matrix", "Barlow Compact" };
 static const char *const ink_choices[] = { "Theme", "Red", "Blue", "Neutral" };
@@ -388,7 +388,7 @@ static const struct item plate_items[] =
     { "Display theme", IT_CHOICE, FS_PLATE_THEME, theme_choices, FOS_THEME_COUNT, "Accent colour for the rear shooting display." },
     { "Readout font", IT_CHOICE, FS_PLATE_FONT, font_choices, FOS_READOUT_FONTS, "Typeface for shutter, aperture and frame." },
     { "Readout colour", IT_CHOICE, FS_PLATE_INK, ink_choices, 4, "Use the theme accent or choose a shooting display ink." },
-    { "Battery", IT_TOGGLE, FS_PLATE_BATT, 0, 0, "Battery indicator beside the M-Film name." },
+    { "Battery", IT_TOGGLE, FS_PLATE_BATT, 0, 0, "Battery indicator beside the camera wordmark." },
     { "Exposure meter", IT_TOGGLE, FS_PLATE_METER, 0, 0, "Show the exposure scale below the readouts." },
     { "Frame strip", IT_TOGGLE, FS_PLATE_STRIP, 0, 0, "Show exposed frames and the remaining count." },
     { "Button hints", IT_TOGGLE, FS_PLATE_HINTS, 0, 0, "Show the Home and Prints shortcuts." },
@@ -408,11 +408,11 @@ static const struct item settings_items[] =
     { "Live View appearance", IT_CHOICE, FS_LV_LIGHT, light_choices, 2, "Light or dark for the overlay while Live View is on." },
     { "Live View font", IT_CHOICE, FS_LV_FONT, lv_font_choices, FOS_READOUT_FONTS, "Typeface for the Live View shutter, aperture and frame count." },
     { "Live View theme", IT_CHOICE, FS_LV_THEME, theme_choices, FOS_THEME_COUNT, "Accent colour for the overlay in Live View." },
-    { "Menu theme", IT_CHOICE, FS_THEME, theme_choices, FOS_THEME_COUNT, "Accent colour for M-Film menus." },
+    { "Menu theme", IT_CHOICE, FS_THEME, theme_choices, FOS_THEME_COUNT, "Accent colour for menus." },
     { "Shooting display", IT_PAGE, PAGE_PLATE, 0, 0, "Customise the rear display for optical viewfinder shooting." },
     { "Reset colours and fonts", IT_ACTION, ACT_APPEARANCE_RESET, 0, 0, "Restore Dark, Classic and seven-segment on all three screens." },
-    { "About", IT_INFO, -2, 0, 0, FOS_NAME " by HNGSeries " T_DOT " Barlow typeface by Jeremy Tribby (SIL OFL)" },
-    { "Support " FOS_NAME, IT_INFO, -3, 0, 0, "Scan the code with your phone to buy the developer a coffee." },
+    { "About", IT_INFO, -2, 0, 0, "M-Film by HNGSeries " T_DOT " Barlow typeface by Jeremy Tribby (SIL OFL)" },
+    { "Support M-Film", IT_INFO, -3, 0, 0, "Support HNGSeries, the original M-Film developer." },
 };
 
 static const struct item lens_items[] =
@@ -570,15 +570,17 @@ static void plate_preview(void)
     h.hide_hints = !fos_port_get(FS_PLATE_HINTS);
     h.hide_meter = !fos_port_get(FS_PLATE_METER);
     int light = fos_port_get(FS_PLATE_LIGHT) == 1;
-    struct fos_hud_palette pal = { .black = fos_ix(FC(RAMP_GRAY, light ? 255 : 0)),
-                                   .white = fos_ix(FC(RAMP_GRAY, light ? 0 : 255)) };
+    int theme = fos_port_get(FS_PLATE_THEME);
+    struct fos_hud_palette pal = { .wordmark_red = fos_ix(FC(RAMP_RED, light ? 120 : 165)) };
     int ink = fos_port_get(FS_PLATE_INK);
-    int theme_ramp = ui_colour_ramp(fos_port_get(FS_PLATE_THEME));
+    int theme_ramp = ui_colour_ramp(theme);
     int ramp = ink == 3 ? RAMP_GRAY : ink == 2 ? RAMP_BLUE :
                ink == 1 || theme_ramp == RAMP_AMBER ? RAMP_RED : theme_ramp;
     pal.red = pal.dark_red = fos_ix(FC(ramp, light ? 75 : 207));
     for (int i = 0; i <= 100; i++)
-        pal.gray[i] = fos_ix(FC(RAMP_GRAY, (light ? 100 - i : i) * 255 / 100));
+        pal.gray[i] = fos_ix(FC(RAMP_GRAY, fos_hud_gray_pct(theme, light, i) * 255 / 100));
+    pal.black = pal.gray[0];
+    pal.white = pal.gray[100];
     for (int y = 0; y < FOS_H; y += rows)
     {
         fos_hud_plate_rows(buf, FOS_W, y, rows, &h, &pal);
@@ -785,12 +787,14 @@ static void preview_caption(const char *s)
 static void preview_lv_readout(void)
 {
     int light = fos_port_get(FS_LV_LIGHT) == 1;
-    int ramp = ui_colour_ramp(fos_port_get(FS_LV_THEME));
-    struct fos_hud_palette pal = { .black = fos_ix(FC(RAMP_GRAY, light ? 255 : 0)),
-                                   .white = fos_ix(FC(RAMP_GRAY, light ? 0 : 255)) };
+    int theme = fos_port_get(FS_LV_THEME);
+    int ramp = ui_colour_ramp(theme);
+    struct fos_hud_palette pal = { .wordmark_red = fos_ix(FC(RAMP_RED, light ? 120 : 165)) };
     pal.red = pal.dark_red = fos_ix(FC(ramp == RAMP_AMBER ? RAMP_RED : ramp, light ? 75 : 207));
     for (int i = 0; i <= 100; i++)
-        pal.gray[i] = fos_ix(FC(RAMP_GRAY, (light ? 100 - i : i) * 255 / 100));
+        pal.gray[i] = fos_ix(FC(RAMP_GRAY, fos_hud_gray_pct(theme, light, i) * 255 / 100));
+    pal.black = pal.gray[0];
+    pal.white = pal.gray[100];
     struct fos_hud hud = { .style = FOS_HUD_CLEAN, .flash = 1, .lit = 1,
                            .frame = 12, .exposures = 36, .batt = 82 };
     hud.digital = ui_digital();
@@ -1059,7 +1063,7 @@ static void preview_support()
     {
         ui_aperture(cx, PV_Y + 80, 40, 1700, 5000);
         fos_text_c(cv, &fos_font_lg, cx, PV_Y + 162, "Thank you", C_TEXT, OPAQUE, 0);
-        fos_text_cfit(cv, &fos_font_sm, cx, PV_Y + 186, "for shooting film with " FOS_NAME, C_TEXT2, OPAQUE, 0, FOS_BIG(FOS_W, PV_W - 16));
+        fos_text_cfit(cv, &fos_font_sm, cx, PV_Y + 186, "for shooting with " FOS_NAME, C_TEXT2, OPAQUE, 0, FOS_BIG(FOS_W, PV_W - 16));
     }
     else if (nqr == 1)
         draw_qr(&qrs[0], cx, PV_Y + 116, 200 / (qrs[0].n + 4), PV_Y + 238);
@@ -1074,17 +1078,16 @@ static void preview_about()
     int cx = PV_X + PV_W / 2;
     fos_text_cfit(cv, &fos_font_xs, cx, PV_Y + PV_H - 14, "ABOUT", C_TEXT3, OPAQUE, 48, FOS_BIG(FOS_W, PV_W - 16));
     ui_aperture(cx, PV_Y + 56, 40, 1700, 5000);
-    fos_text_c(cv, &fos_font_lg, cx, PV_Y + 132, FOS_NAME, C_TEXT, OPAQUE, 64);
-    char m[48];
-    snprintf(m, sizeof(m), "Film OS for the %s", fos_port_model());
-    fos_text_cfit(cv, &fos_font_sm, cx, PV_Y + 156, m, C_TEXT2, OPAQUE, 0, FOS_BIG(FOS_W, PV_W - 16));
-    /* who made it, then what it stands on */
-    fos_text_cfit(cv, &fos_font_xs, cx, PV_Y + 186, FOS_NAME " BY HNGSERIES", C_TEXT2, OPAQUE, 24, FOS_BIG(FOS_W, PV_W - 16));
+    ui_wordmark(&fos_font_lg, cx, PV_Y + 132, 1, OPAQUE);
+    fos_text_cfit(cv, &fos_font_sm, cx, PV_Y + 156, fos_port_model(), C_TEXT2, OPAQUE, 0, FOS_BIG(FOS_W, PV_W - 16));
+    /* The four credit lines are only 18 pixels apart on both layouts. */
+    const struct fos_font *caption = FOS_BIG(&fos_font_xs, &fos_font_sm_fine);
+    fos_text_cfit(cv, caption, cx, PV_Y + 186, "M-Film by HNGSeries", C_TEXT2, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
     char b[48];
     snprintf(b, sizeof(b), "VERSION %s " T_DOT " %s", fos_port_version(), __DATE__);
-    fos_text_cfit(cv, &fos_font_xs, cx, PV_Y + 204, b, C_TEXT3, OPAQUE, 24, FOS_BIG(FOS_W, PV_W - 16));
-    fos_text_cfit(cv, &fos_font_xs, cx, PV_Y + 222, "MAGIC LANTERN INSIDE", C_TEXT3, OPAQUE, 24, FOS_BIG(FOS_W, PV_W - 16));
-    fos_text_cfit(cv, &fos_font_xs, cx, PV_Y + 240, "BARLOW TYPEFACE " T_DOT " SIL OFL", C_TEXT3, OPAQUE, 24, FOS_BIG(FOS_W, PV_W - 16));
+    fos_text_cfit(cv, caption, cx, PV_Y + 204, b, C_TEXT3, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
+    fos_text_cfit(cv, caption, cx, PV_Y + 222, "MAGIC LANTERN INSIDE", C_TEXT3, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
+    fos_text_cfit(cv, caption, cx, PV_Y + 240, "BARLOW TYPEFACE " T_DOT " SIL OFL", C_TEXT3, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
 }
 
 /* an on / off switch; k = 0..1 where the knob is */

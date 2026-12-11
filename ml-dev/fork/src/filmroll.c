@@ -1044,7 +1044,7 @@ static void open_ui(int screen)
         return;
     if (!fos_fonts_ready())
     {
-        NotifyBox(5000, "Film OS: ML/DATA/" FOS_FONT_FILE " is missing");
+        NotifyBox(5000, "FilmwerkEOS: ML/DATA/" FOS_FONT_FILE " is missing");
         return;
     }
     ui_running = 1;
@@ -1818,6 +1818,12 @@ static void hud_palette_init(int plate)
     hud_pal.black = light ? COLOR_WHITE : COLOR_BLACK;
     hud_pal.white = light ? COLOR_BLACK : COLOR_WHITE;
     hud_pal.red = light ? COLOR_DARK_RED : COLOR_RED;
+    hud_pal.wordmark_red = hud_pal.red;
+    if (theme == FOS_THEME_FILMWERK)
+    {
+        hud_pal.black = COLOR_GRAY(fos_hud_gray_pct(theme, light, 0));
+        hud_pal.white = COLOR_GRAY(fos_hud_gray_pct(theme, light, 100));
+    }
     if (ink == 3) hud_pal.red = hud_pal.white;
     else if (ink == 2 || (!ink && theme == FOS_THEME_OCEAN))
         hud_pal.red = light ? COLOR_BLUE : COLOR_CYAN;
@@ -1834,7 +1840,7 @@ static void hud_palette_init(int plate)
         hud_pal.red = hud_pal.white;
     hud_pal.dark_red = hud_pal.red;
     for (int i = 0; i <= 100; i++)
-        hud_pal.gray[i] = COLOR_GRAY(light ? 100 - i : i);
+        hud_pal.gray[i] = COLOR_GRAY(fos_hud_gray_pct(theme, light, i));
 }
 
 /* the shutter speed as the LEDs show it: 1/125 is 125, slow ones keep the " */
@@ -2431,7 +2437,7 @@ static void filmroll_init()
         update_log_path();
     fos_ui_init();
     hud_pal.clear = COLOR_EMPTY;
-    dbg("init: M-Film " MFILM_VERSION ", fork build %s %s, roll %d loaded %d shot %d/%d, startup %d hud %d",
+    dbg("init: FilmwerkEOS " MFILM_VERSION ", fork build %s %s, roll %d loaded %d shot %d/%d, startup %d hud %d",
         __DATE__, __TIME__, roll_number, roll_loaded, frames_shot, roll_exposures,
         startup_picker, hud_enabled);
 }

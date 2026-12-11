@@ -618,7 +618,10 @@ void fos_hud_plate_rows(uint8_t *buf, int pitch, int y0, int rows, const struct 
     fill(0, 0, W, H, p->black);
 
     /* the maker's plate: name, and the film loaded */
-    int nx = 28 + plate_label(&fos_font_sm, 28, 40, "M" "\x80" "FILM", 46, 40);
+    int nx = 28 + plate_label(&fos_font_sm, 28, 40, FOS_WORDMARK, 100, 0);
+    uint8_t eos_map[16] = {0};
+    for (int i = 5; i < 16; i++) eos_map[i] = p->wordmark_red ? p->wordmark_red : p->red;
+    nx += fos_text_map(vr, vp, W, band_h, &fos_font_sm, nx, 40 - org_y, FOS_EOS, eos_map, 0);
     if (h->batt >= 0)
     {
         batt_icon(nx + 20, 29, h->batt);

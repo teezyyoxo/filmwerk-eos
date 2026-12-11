@@ -154,7 +154,7 @@ int ui_light, ui_theme_ramp = RAMP_AMBER;
 
 int ui_colour_ramp(int theme)
 {
-    static const int ramps[] = { RAMP_AMBER, RAMP_BLUE, RAMP_GREEN, RAMP_VIOLET, RAMP_ORANGE, RAMP_GRAY };
+    static const int ramps[] = { RAMP_AMBER, RAMP_BLUE, RAMP_GREEN, RAMP_VIOLET, RAMP_ORANGE, RAMP_GRAY, RAMP_RED };
     return ramps[fos_clamp(theme, 0, FOS_THEME_COUNT - 1)];
 }
 
@@ -244,6 +244,16 @@ int ui_battery(int rx, int y)
     return used + 16;
 }
 
+/* Draw in two inks on the existing palette. Use the same advances for placement
+ * on every screen, including when the startup animation is still fading in. */
+int ui_wordmark(const struct fos_font *font, int x, int y, int centered, int alpha)
+{
+    if (centered)
+        x -= (fos_text_w(font, FOS_WORDMARK, 0) + fos_text_w(font, FOS_EOS, 0)) / 2;
+    x += fos_text(cv, font, x, y, FOS_WORDMARK, C_TEXT, alpha, 0);
+    return x + fos_text(cv, font, x, y, FOS_EOS, FC(RAMP_RED, ui_light ? 120 : 165), alpha, 0);
+}
+
 void ui_status_bar(const char *title)
 {
     /* wordmark: a small aperture and the name */
@@ -255,12 +265,7 @@ void ui_status_bar(const char *title)
         int x1 = 26 * 256 + fos_cos(a + 65536 / 6) * 7 / 16, y1 = 18 * 256 + fos_sin(a + 65536 / 6) * 7 / 16;
         fos_line(cv, x0, y0, x1, y1, 400, C_ACCENT, OPAQUE);
     }
-    int x = fos_text(cv, &fos_font_xs, 42, y, FOS_NAME, C_TEXT2, OPAQUE, 40) + 42;
-    if (title && *title)
-    {
-        fos_fill(cv, x + 12, 12, 1, 14, C_LINE);
-        fos_text(cv, &fos_font_xs, x + 25, y, title, C_TEXT3, OPAQUE, 40);
-    }
+    int x = ui_wordmark(&fos_font_xs, 42, y, 0, OPAQUE);
 
     /* right: the roll in the camera, the time and the battery */
     char clock[16], buf[48];
@@ -268,6 +273,7 @@ void ui_status_bar(const char *title)
     int rx = FOS_W - 24;
     rx -= ui_battery(rx, y - 12);
     rx -= fos_text_r(cv, &fos_font_mdb, rx, y + 1, clock, C_TEXT, OPAQUE, 0) + 18;
+    int title_end = rx;
     if (ui_roll.loaded)
     {
         int left = ui_roll.exposures - ui_roll.shot;
@@ -278,9 +284,16 @@ void ui_status_bar(const char *title)
         else
             snprintf(buf, sizeof(buf), "%s  END OF ROLL", fos_films[ui_roll.film].name);
         int w = fos_text_w(&fos_font_xs, buf, 16);
+        title_end = rx - w - 24;
         fos_rrect(cv, rx - w - 24, 9, w + 24, 20, 10, C_PANEL, OPAQUE);
         fos_disc(cv, (rx - w - 14) * 256, 19 * 256, 3 * 256, ui_digital() || left > 0 ? C_ACCENT : C_RED, OPAQUE);
         fos_text(cv, &fos_font_xs, rx - w - 6, y - 1, buf, C_TEXT2, OPAQUE, 16);
+    }
+    if (title && *title)
+    {
+        fos_fill(cv, x + 12, 12, 1, 14, C_LINE);
+        fos_text_fit(cv, &fos_font_xs, x + 25, y, title, C_TEXT3, OPAQUE, 40,
+                     title_end - (x + 25) - 8);
     }
 }
 
@@ -575,9 +588,8 @@ static void boot_draw(int t)
     fos_disc(cv, 360 * 256, 186 * 256, (int) (open * 50 / 4096) * 200, C_ACCENT, (int) (e * 120));
     float tk = clampf((t - 450) / 700.0f, 0, 1);
     int a = (int) (ease_out(tk) * 256);
-    int track = (int) (160 - 96 * ease_out(tk));
-    fos_text_c(cv, &fos_font_lg, 360, 290, FOS_NAME, C_TEXT, a, track);
-    fos_text_c(cv, &fos_font_xs, 360, 318, "35 MM FILM SYSTEM", C_TEXT3, (int) (ease_out(clampf((t - 750) / 600.0f, 0, 1)) * 256), 48);
+    ui_wordmark(&fos_font_lg, 360, 290, 1, a);
+    fos_text_c(cv, &fos_font_xs, 360, 318, "ANALOG SOUL. DIGITAL PRECISION.", C_TEXT3, (int) (ease_out(clampf((t - 750) / 600.0f, 0, 1)) * 256), 48);
     ui_damage_all();
 }
 

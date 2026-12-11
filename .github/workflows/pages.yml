@@ -1,4 +1,4 @@
-name: mfilm.app
+name: FilmwërkEOS web preview
 
 # The website (site/) on GitHub Pages, with the film OS built for the browser:
 # the same screens as the camera, compiled to WebAssembly (ml-dev/filmos/web).
@@ -15,11 +15,14 @@ on:
     paths: ["site/**", "ml-dev/filmos/**", "ml-dev/films/**", "ml-dev/cameras.txt", "ml-dev/tools/zipname*.py",
             ".github/workflows/pages.yml"]
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: Publish the verified preview to Pages
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # A group for each ref: a pull request's runs replace each other, but never the run on main that
 # deploys (#202). Every run that can deploy has main's ref, camera.yml's workflow_dispatch too, so
@@ -49,12 +52,13 @@ jobs:
       - name: The newest release's camera zips, for the install page
         env:
           GH_TOKEN: ${{ github.token }}
+          INSTALLER_REPO: HNGSeries/mfilm-canon-film-simulation
         run: |
-          tag=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 50 \
+          tag=$(gh release list -R "$INSTALLER_REPO" --exclude-drafts --exclude-pre-releases --limit 50 \
                   --json tagName,publishedAt -q '[.[] | select(.tagName | test("^v[0-9]"))] | sort_by(.publishedAt) | last | .tagName')
           # mfilm-<model>-<fw>-<version>[_BETA].zip from 0.2.5, M-Film-...camera-<platform>.zip before
           # (ml-dev/tools/zipname.py); not the tables' zip, mfilm-<version>-tables.zip, which has no -<fw>-
-          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p 'mfilm-*-[0-9]*.zip' -p 'M-Film-*camera-*.zip' -D site/dl
+          gh release download "$tag" -R "$INSTALLER_REPO" -p 'mfilm-*-[0-9]*.zip' -p 'M-Film-*camera-*.zip' -D site/dl
           rm -f site/dl/*tables.zip
           # the first pattern also takes a test build's -nodark zip: dl.py leaves it out of index.json,
           # and this keeps it off the site too, should one ever be on a release
@@ -83,7 +87,10 @@ jobs:
           path: site
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (inputs.deploy || (github.repository == 'HNGSeries/mfilm-canon-film-simulation' && github.event_name != 'pull_request'))
+    permissions:
+      pages: write
+      id-token: write
     needs: build
     runs-on: ubuntu-24.04
     environment:

@@ -1,10 +1,15 @@
-# What's new in M-Film
+# What's new in FilmwërkEOS and M-Film
 
 The camera side, version by version. The files for each are in the
 [releases](https://github.com/HNGSeries/mfilm-canon-film-simulation/releases); Darkrooms has
 [its own](https://github.com/HNGSeries/Darkrooms-app/releases). [ภาษาไทย](CHANGELOG.th.md)
 
 ## 0.3.0 (60D test build)
+
+- The existing startup animation, menu status bar, rear shooting display and About screen show FilmwërkEOS. About credits M-Film by HNGSeries. The embedded Barlow font adds ë to its six text faces. Older card fonts and Magic Lantern module metadata use the ASCII spelling.
+- FilmwërkEOS is the seventh optional theme. It maps red and neutral tones to the available palette. Menu, Live View and rear-display selections use their existing settings. Reset still selects Classic.
+- The 60D.111 test update contains the module and font. Host checks cover drawing, settings, batch rollover, restart and development. The ARM module passed symbol checks. Cold boot, colour, capture and return to Canon on this candidate await [physical testing](docs/60D-DIGITAL.md#checking-the-branding-update-on-the-camera).
+- The English and Thai web preview identifies the fork and links to its releases. The inherited card installer and donation links identify M-Film and its original developer.
 
 - Set Light or Dark separately for M-Film menus, the Live View overlay and the rear shooting display. On upgrade, both shooting displays start with the previous appearance.
 - Violet, Sunset and Silver join the Classic, Ocean and Forest colour themes. Choose a theme for each screen or restore the original colours and fonts from Settings. Each shooting display has its own readout font, including Dot matrix and Barlow Compact.

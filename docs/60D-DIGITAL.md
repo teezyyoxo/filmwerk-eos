@@ -15,15 +15,64 @@ In Settings, **Menu appearance** controls the M-Film pages and **Live View appea
 
 For the quickest return to a loaded film, choose **Advanced → Start screen → Direct to camera** (formerly Off). On the next power-up the module skips its startup UI and begins normal shooting as soon as it is ready. Canon controls the LCD before Magic Lantern and the M-Film module load.
 
-### Checking the module update on the camera
+### Checking the branding update on the camera
 
-Use an existing bootable M-Film card for a 60D running 1.1.1. With the card in a reader, replace `ML/modules/filmos.mo` with the file at that path in the 0.3.0 module update. Eject the card and power the camera on. The module reads the existing card assets and boot files.
+Use a duplicate of a working 60D.111 FilmwërkEOS/M-Film card. Verify **EOS 60D** and **Firmware Ver. 1.1.1** in Canon’s menu. The update uses the installed Magic Lantern boot files, existing film data and module settings. Its two card files are `ML/modules/filmos.mo` and `ML/data/FOSFONT.BIN`. Updating this card requires neither the firmware-update menu nor formatting.
 
-1. Set the menus to Light with Ocean, Live View to Dark with Violet, and the shooting display to Light with Sunset. Pick different readout fonts for the two shooting displays. Check both with a loaded film, then power-cycle and check again.
-2. Select Direct to camera in Advanced, power-cycle with the same card and check how long Canon's screen is visible. From M-Film Settings, open the Canon menu to verify normal access.
-3. In Digital mode, take a RAW and check that the counter advances. Restart with the same card and compare the stock, batch and count. Reset colours and fonts in Settings and verify that the batch and count are preserved.
+**Candidate built on December 11, 2026.** The local ARM module uses the branding working tree based on `fe088c2`, Magic Lantern `ed3e7c0dfacfdeaf3349dee73edf9e3621217462`, and Arm GNU 13.3.Rel1. The macOS build invoked the upstream module Makefile with `FILMOS_PLATFORM=60D.111` and `FATAL_WARNINGS=y`. It generated module information strings from the module README locally because docutils was unavailable. All 105 imports resolved against the reference card’s `60D_111.sym`. No export collisions or ARM unwind sections were found. The loader and physical camera have yet to run this candidate.
 
-The supplied 60D photos confirm the earlier build's rear counter and light and dark screens. Appearance persistence, actual palette colours and startup timing for 0.3.0 still need a physical camera check. The 60D loads M-Film from its bootable SD card. With the card removed it starts Canon's firmware.
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `ML/modules/filmos.mo` | 313464 | `2858a2c617cf63e155c0548242facca4e6f4d6135ff0c95e7e1f7940a8436d4c` |
+| `ML/data/FOSFONT.BIN` | 88452 | `2c99875092671555185d7693949ba25016b11b5e206f2630704a5b1d4bfda34b` |
+
+**Install this candidate on the duplicate card.** For macOS, start in the repository root, with the duplicate mounted at `/Volumes/EOS_DIGITAL`. Use the ZIP whose SHA-256 matches the build report. This procedure checks both payload hashes and the reference symbol file before copying. It also saves the original module and font together in a fresh backup directory and prints its path.
+
+```bash
+(
+  set -eu
+  card=/Volumes/EOS_DIGITAL
+  package=ml-dev/out/filmwerk-eos-60d-111-0.3.0-branding-update.zip
+  update=$(mktemp -d)
+  unzip -q "$package" -d "$update"
+  (cd "$update" && shasum -a 256 -c SHA256SUMS)
+  (cd "$update" && shasum -a 256 -c <<'HASHES'
+2858a2c617cf63e155c0548242facca4e6f4d6135ff0c95e7e1f7940a8436d4c  ML/modules/filmos.mo
+2c99875092671555185d7693949ba25016b11b5e206f2630704a5b1d4bfda34b  ML/data/FOSFONT.BIN
+HASHES
+  )
+  (cd "$card" && echo '7dbda3287b1a83d1b2c69df6066e4950081057b5f2e4f27bfe1420e23f61564e  ML/modules/60D_111.sym' | shasum -a 256 -c -)
+  backup=$(mktemp -d "$HOME/filmwerk-60d-backup.XXXXXX")
+  cp "$card/ML/modules/filmos.mo" "$card/ML/data/FOSFONT.BIN" "$backup/"
+  printf 'Rollback files: %s\n' "$backup"
+  for file in ML/data/FOSFONT.BIN ML/modules/filmos.mo; do
+    cp "$update/$file" "$card/$file"
+    cmp "$update/$file" "$card/$file"
+  done
+  diskutil eject "$card"
+)
+```
+
+**Physical test record.** Record the module hash, firmware and pass/fail for each item. Stop on a hang, reset, corrupted display or failed write and restore the backup.
+
+1. With the boot animation enabled and a non-direct start selected, cold boot. Check that both dots of ë are legible, EOS is red and the controls respond. Repeat with Direct to camera. Record how long the early Canon screen is visible and verify access to Canon settings and playback.
+2. Select FilmwërkEOS on one surface at a time, leaving the others on different palettes. Check light/dark contrast, both shooting readouts, low-battery text and the frame strip. Power-cycle and verify all three selections. Reset colours and fonts and compare the roll and count before and after.
+3. Shoot RAW in Basic and Realistic. Verify finite roll counting and the expected wind/rewind or finish behavior. In Digital, cross frames 36 and 37 on the same stock. Verify `36/∞` then `1/∞` on the rear display and Live View, including a burst across the boundary.
+4. Restart with the same card, compare the selected stock, batch and count, and develop the batches. Match each frame entry in `DCIM/*/ROLL_*.TXT` to a distinct CR2. Check the JPEGs and contact sheets against the log and keep the original RAWs. Save `ML/FILMROLL.LOG` and LCD photos with the test record.
+
+**Rollback.** Power off and wait for card activity to finish before removing the card. The untouched original card is the quickest way back. To restore the duplicate, set `backup` to the directory printed above and run the following with the duplicate in the reader.
+
+```bash
+(
+  set -eu
+  card=/Volumes/EOS_DIGITAL
+  cp "${backup:?Set backup to the printed backup directory}/filmos.mo" "$card/ML/modules/filmos.mo"
+  cp "$backup/FOSFONT.BIN" "$card/ML/data/FOSFONT.BIN"
+  cmp "$backup/filmos.mo" "$card/ML/modules/filmos.mo"
+  cmp "$backup/FOSFONT.BIN" "$card/ML/data/FOSFONT.BIN"
+  diskutil eject "$card"
+)
+```
 
 ## Card layout and capture state
 
@@ -46,3 +95,6 @@ Magic Lantern retains its module settings in `filmos.cfg`. Digital additionally 
 From `ml-dev/filmos/sim`, run `python3 digitaltest.py` and `./cardtest.sh --sanitize`. The Digital test compiles the camera capture and recovery routines with simulated Canon file-counter and card I/O, then drives the existing desktop Darkroom with scripted keys. It checks 36, 37, 41, 101 and 1,001 exposures, a DCIM rollover, restart without saved module settings, a stock change, catalog paging, full and partial contact sheets, and preservation of all linked test CR2s. Basic and Realistic still end their 36-frame rolls. The simulator uses generated test RAWs. Physical shutter timing, battery removal during a card write, camera memory pressure and boot behavior require a 60D for verification.
 
 The camera build uses `bash ml-dev/build_fork.sh 60D.111` with the Magic Lantern revision pinned in `ml-dev/setup_wsl.sh`. The companion source archive includes the pinned checkout and the M-Film build inputs. On a Linux host with the dependencies listed in that script, create `$HOME/ml`, set `ML_SRC` to the absolute path of the extracted `magiclantern_simplified` directory and run the build script from `mfilm`. The build modifies that checkout. Redistributable camera code and separately licensed data carry their existing license texts and notices.
+
+
+For a fresh Linux 60D.111 build, package the matching module, font and notices with `python3 ml-dev/tools/package_60d_update.py ml-dev/out/fork-60D.111`. The packager verifies the archive against its inputs and prints its SHA-256 and output path. Module build timestamps can change the hash on a rebuild. The candidate hashes above identify only the December 11 build.

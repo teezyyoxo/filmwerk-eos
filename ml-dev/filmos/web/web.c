@@ -313,6 +313,14 @@ static void hud_palette()
     hud_pal.black = 1;  pal[1] = light ? 0xffffff : 0;
     hud_pal.white = 2;  pal[2] = light ? 0 : 0xffffff;
     hud_pal.red = 3;    pal[3] = light ? 0xa51812 : 0xff5040;
+    hud_pal.wordmark_red = 106;  /* indices 5 through 105 hold the gray ramp */
+    pal[hud_pal.wordmark_red] = light ? 0xac2929 : 0xd63333;
+    if (theme == FOS_THEME_FILMWERK)
+    {
+        pal[1] = light ? 0xf3f0e8 : 0x141414;
+        pal[2] = light ? 0x141414 : 0xf3f0e8;
+        pal[3] = pal[hud_pal.wordmark_red];
+    }
     if (ink == 3) pal[3] = pal[2];
     else if (ink == 2 || (!ink && theme == FOS_THEME_OCEAN)) pal[3] = light ? 0x155699 : 0x66ccff;
     else if (!ink && theme == FOS_THEME_FOREST) pal[3] = light ? 0x195935 : 0x77dd99;
@@ -322,7 +330,7 @@ static void hud_palette()
     hud_pal.dark_red = 4; pal[4] = pal[3];
     for (int i = 0; i <= 100; i++)
     {
-        int v = (light ? 100 - i : i) * 255 / 100;
+        int v = fos_hud_gray_pct(theme, light, i) * 255 / 100;
         hud_pal.gray[i] = (uint8_t) (5 + i);
         pal[5 + i] = (uint32_t) (v << 16 | v << 8 | v);
     }

@@ -75,6 +75,7 @@ int  ui_settled();                  /* the screen gone to has been shown; no fad
 void ui_bg_restore(int x, int y, int w, int h);
 void ui_to_bg(int on);              /* widgets draw into ui_bg instead of the screen */
 void ui_bg_plain();                 /* the usual dark backdrop into ui_bg */
+int ui_wordmark(const struct fos_font *font, int x, int y, int centered, int alpha);
 void ui_status_bar(const char *title);
 int  ui_battery(int rx, int y);     /* the battery ending at rx; returns the width it took */
 

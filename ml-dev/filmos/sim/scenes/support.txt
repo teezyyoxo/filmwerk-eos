@@ -10,5 +10,12 @@ open home
 2050 down
 2200 down
 2350 down
-3600 down
-4800 end
+2500 down
+2650 down
+2800 down
+2950 down
+3100 down
+3250 down
+3400 down
+4800 down
+6000 end

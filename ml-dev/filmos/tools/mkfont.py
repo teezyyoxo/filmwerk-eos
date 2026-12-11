@@ -20,7 +20,7 @@ OUT_PNG = HERE.parent / "sim" / "out" / "fonts.png"
 ASCII = "".join(chr(c) for c in range(32, 127))
 
 # bytes 0x80.. in our strings; see FOS_T_* in fos_gfx.h
-EXTRAS = ["·", "°", "×", "–", "—", "’", "…", "•", "‹", "›"]
+EXTRAS = ["·", "°", "×", "–", "—", "’", "…", "•", "‹", "›", "ë"]
 
 UPPER = " !\"#%&'()*+,-./0123456789:;?ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 

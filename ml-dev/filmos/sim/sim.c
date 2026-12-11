@@ -259,6 +259,8 @@ int main(int argc, char **argv)
     if (argc < 3) { fprintf(stderr, "usage: sim script outdir\n"); return 1; }
     outdir = argv[2];
     if (strcmp(outdir, "-")) mkdir(outdir, 0755);
+    if (getenv("FOS_THEME")) settings[FS_THEME] = atoi(getenv("FOS_THEME"));
+    if (getenv("FOS_LIGHT")) settings[FS_LIGHT] = atoi(getenv("FOS_LIGHT")) == 1;
     if (getenv("FOS_MODE")) settings[FS_MODE] = atoi(getenv("FOS_MODE"));     /* 1: Realistic */
     /* FOS_RECENT=0x040201: the films loaded last, newest in the low byte, each film + 1 */
     if (getenv("FOS_RECENT")) settings[FS_RECENT] = (int) strtol(getenv("FOS_RECENT"), 0, 0);
@@ -327,6 +329,11 @@ int main(int argc, char **argv)
     sim_films();
     fos_port_palette();
     fos_ui_run(open);
+    if (getenv("FOS_REPORT_APPEARANCE"))
+        fprintf(stderr, "themes %d %d %d, light %d %d %d, fonts %d %d, mode %d, shot %d\n",
+                settings[FS_THEME], settings[FS_LV_THEME], settings[FS_PLATE_THEME],
+                settings[FS_LIGHT], settings[FS_LV_LIGHT], settings[FS_PLATE_LIGHT],
+                settings[FS_LV_FONT], settings[FS_PLATE_FONT], settings[FS_MODE], roll.shot);
     if (frame_dirty) dump();
     fprintf(stderr, "%d frames, %d ms\n", frame_no, now_ms);
     if (overdraw_n) fprintf(stderr, "overdraw: %d scribbles, %d not painted again, %d frames showed one\n", overdraw_n, overdraw_missed, overdraw_shown);

@@ -1,15 +1,8 @@
-# mfilm.app
+# FilmwërkEOS web preview
 
-The website, with the camera in it: M-Film's film OS compiled to WebAssembly
-(`ml-dev/filmos/web/`), running on a drawing of an EOS M. The menus, the HUD,
-the darkroom and the prints are the camera's own code; the shutter writes a
-CR2 from what LiveView shows (`sim/tools/mkcr2.c`), and the darkroom develops it.
+The simulator uses the camera UI compiled to WebAssembly. The page links to FilmwërkEOS releases. The inherited installation guide, downloads, social accounts and donation flow belong to M-Film by HNGSeries. Darkrooms remains a separate upstream product.
 
-Published by `.github/workflows/pages.yml` on a push to `main`
-(Settings → Pages → Source: **GitHub Actions**) at
-https://hngseries.github.io/mfilm-canon-film-simulation/. A domain of its own
-goes in Settings → Pages → Custom domain (with Actions, a CNAME file is not
-read), and in the licence server's `DONATE_PAGES` so Stripe may send people back to it.
+The fork’s project-site path is `/filmwerk-eos/`. The Pages workflow builds and tests the preview on eligible changes. Publishing the fork requires a manual dispatch on `main` with `deploy` selected and GitHub Pages configured for Actions. Live deployment has not been verified.
 
 ## Run it here
 

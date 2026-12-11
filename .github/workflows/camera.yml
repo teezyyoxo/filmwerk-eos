@@ -91,6 +91,14 @@ jobs:
         run: python -m pip install -q numpy
       - name: Build the simulator and devtest with ASan and UBSan
         run: make -C ml-dev/filmos/sim out/sim-san out/devtest-san out/mkcr2 out/tables/TABLES.txt
+      - name: Embedded wordmark and Digital shooting regressions
+        working-directory: ml-dev/filmos/sim
+        run: |
+          make out/brandtest out/hudtest
+          ./out/brandtest
+          ./out/hudtest --verify-brand
+          python appearancetest.py
+          python digitaltest.py
       - name: Develop the problem rolls and the broken RAWs
         run: bash ml-dev/filmos/sim/cardtest.sh --sanitize
 
@@ -144,6 +152,15 @@ jobs:
         with:
           name: M-Film-camera-${{ matrix.platform }}
           path: ${{ steps.zip.outputs.zip }}
+          if-no-files-found: error
+      - name: Verify the 60D branding update archive
+        if: matrix.platform == '60D.111'
+        run: python ml-dev/tools/package_60d_update.py ml-dev/out/fork-60D.111
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == '60D.111'
+        with:
+          name: test-filmwerk-60D.111-module-update
+          path: ml-dev/out/filmwerk-eos-60d-111-*-branding-update.zip
           if-no-files-found: error
       # every film's colour table and the list of them (file, film, source, SHA-256), for the desktop
       # darkroom: the same bytes as in every zip's ML/DARKROOM, so both develop with the same tables.

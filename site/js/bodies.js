@@ -256,7 +256,7 @@ export function dslrSvg(b) {
 
 const LABEL = { MENU: 'MENU', INFO: 'INFO', PLAY: '▶', HOME: '⌫', Q: 'Q', LV: '', AE: '✱', AF: '⊞', AFON: 'AF-ON', REC: '' };
 const ARIA = {
-  MENU: 'MENU', INFO: 'INFO', PLAY: 'Playback', HOME: 'Delete (opens M-Film home)', Q: 'Q (SET in M-Film)',
+  MENU: 'MENU', INFO: 'INFO', PLAY: 'Playback', HOME: 'Delete (opens FilmwërkEOS home)', Q: 'Q (SET in FilmwërkEOS)',
   LV: 'LiveView on/off', AE: 'AE lock (unused)', AF: 'AF point (unused)', AFON: 'AF-ON (unused)', REC: 'Movie (unused)',
 };
 const KEYOF = { MENU: 'MENU', INFO: 'INFO', PLAY: 'PLAY', HOME: 'HOME', Q: 'SET' };

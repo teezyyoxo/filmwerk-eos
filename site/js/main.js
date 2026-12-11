@@ -17,7 +17,7 @@ picker.addEventListener('change', () => {
   try { localStorage.setItem('mfilm.camera', bodyFor(picker.value).platform); } catch {}
   location.search = q.toString();          // a fresh camera: its own card, its own roll
 });
-document.title = `M-Film · ${body.short}`;
+document.title = `FilmwërkEOS · ${body.short}`;
 const screen = cam.querySelector('.screen');
 const statusEl = document.querySelector('.status');
 const statusText = statusEl.querySelector('.status-text');

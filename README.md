@@ -11,7 +11,7 @@
 
 [![Film stocks](https://img.shields.io/badge/Film_stocks-68-141414)](FILMS.md)
 [![Shooting modes](https://img.shields.io/badge/Shooting_modes-3-D63333)](#shooting-modes)
-[![Themes](https://img.shields.io/badge/Themes-6-141414)](#make-it-yours)
+[![Themes](https://img.shields.io/badge/Themes-7-141414)](#make-it-yours)
 [![Upstream](https://img.shields.io/badge/Based_on-M--Film-141414)](https://github.com/HNGSeries/mfilm-canon-film-simulation)
 
 [Features](#features) · [Digital mode](#digital-mode) · [Appearance](#make-it-yours) · [Cameras](#cameras) · [Installation](#installation) · [Development](#development) · [Credits](#credits-and-license)
@@ -37,12 +37,16 @@ The project is an independent continuation of [M-Film](https://github.com/HNGSer
 | Film shelf | 68 inherited film looks spanning color negative, slide, monochrome and cinema-inspired stocks. |
 | Three shooting modes | Basic and Realistic film workflows, plus Digital on the 60D test target. |
 | Film-inspired interface | Animated canisters, exposure counts, frame strips, viewfinder overlays and DSLR rear shooting display. |
-| Independent appearance | Separate light/dark settings and six palettes for menus, Live View and the rear shooting display. |
+| Independent appearance | Separate light/dark settings and seven palettes for menus, Live View and the rear shooting display. |
 | Readout customization | Independent shooting-display fonts and supported visibility controls. |
 | In-camera darkroom | Develop RAW photographs into JPEG prints, browse contact sheets and revisit rolls. |
 | Capture-state recovery | Digital batch checkpoints and frame logs designed to restore film and capture state after restart. |
 | Original negatives | Canon CR2 files remain the source photographs; development produces separate output files. |
 | Canon integration | Retain access to Canon settings and stock operation through the established Magic Lantern workflow. |
+
+<p align="center"><img src="docs/images/filmwerk-eos-startup.png" width="480" alt="Simulator startup screen showing FilmwërkEOS with the red brand theme"></p>
+
+The host simulator renders this frame from the camera UI with the FilmwërkEOS menu theme selected. The startup animation uses the existing Barlow font files. Direct to camera skips it.
 
 ### The experience, in pictures
 
@@ -106,9 +110,11 @@ The shooting experience and the menus no longer need to share the same appearanc
 | Live View overlay | Light / Dark | Independent | Independent |
 | Rear LCD shooting display | Light / Dark | Independent | Independent |
 
-### Six palettes
+### Seven palettes
 
-Classic · Ocean · Forest · Violet · Sunset · Silver
+Classic · Ocean · Forest · Violet · Sunset · Silver · FilmwërkEOS
+
+FilmwërkEOS adds red accents and light/dark neutral tones. Classic remains the initial and reset selection. The camera maps colours to its display palette.
 
 ### Readout fonts
 
@@ -151,7 +157,7 @@ The inherited catalog includes 68 looks covering four film families. These examp
 **[Explore all film stocks →](FILMS.md)**
 
 <!-- film-states:start -->
-At the inherited 0.2.5 baseline, none of the 68 looks had passed paired physical-film measurement. The catalog contains 65 film-inspired looks, two infrared interpretations and one fictional CineStill 400T look. See the [measurement protocol](docs/paired-shot.md) and [film catalog](FILMS.md) for details.
+**None of the 68 film stocks is measured against the real film yet.** 65 are in the style of their film and not measured yet. 2 (Kodak HIE Infrared, Rollei Infrared 400) are impressions of infrared film: a Canon with its infrared filter in place does not record what that film does. 1 (CineStill 400T) is M-Film's own and stands for no real film. A film stock counts as measured when its colour and tone come within the pass marks of a lab scan of a roll of the real film, shot beside a Canon: [how a film stock becomes measured](docs/paired-shot.md). [Every film stock's state →](FILMS.md)
 <!-- film-states:end -->
 
 These are artistic simulations, not verified replacements for physical emulsions. The color tables and film models retain their upstream provenance and separate licensing where applicable.
@@ -201,12 +207,12 @@ The project aims to stay compatible with upstream changes and retain the existin
 | --- | --- |
 | Rear shooting display and infinity counter | Photographed on earlier 60D prototypes |
 | Earlier light and dark rear displays | Photographed on earlier 60D prototypes |
-| Digital multi-batch capture and recovery | Host regression coverage documented; this README change did not rerun tests |
+| Digital multi-batch capture and recovery | Simulator passed 1,001 exposures, 28 contact sheets and recovery of the active batch |
 | Independent palettes and fonts after cold restart | Physical validation pending |
 | Actual shutter timing, burst rollover and abrupt power interruption | Physical validation pending |
 | Basic and Realistic regressions | Host coverage documented; camera regression pending |
 | Direct-to-camera startup and Canon menu access | Physical validation pending for this revision |
-| New FilmwërkEOS boot wordmark and embedded `ë` glyph | Planned; not implemented or verified by the README rebrand |
+| FilmwërkEOS startup, menu wordmark and embedded `ë` | Host renderer and 60D.111 module build checked. Camera startup, LCD contrast and exit to Canon await physical testing. |
 
 Build success, simulator success and physical-camera success are distinct milestones. A model listed below is not automatically certified for this fork.
 
@@ -254,7 +260,7 @@ Package names are inherited build conventions, not a promise that downloads exis
 
 ### Updating an existing EOS 60D installation
 
-For the documented 0.3.0 **module-only** update on an already bootable 60D.111 card, back up the card and replace `ML/modules/filmos.mo` with the matching test module. No additional firmware-update menu step is specified for this module-only procedure. Keep the existing compatible boot files and data assets. See the [60D update procedure](docs/60D-DIGITAL.md).
+On an existing bootable **60D.111** test card, the branding update replaces two files, `ML/modules/filmos.mo` and `ML/data/FOSFONT.BIN`. The updated font supplies the dots over the ë. The earlier font displays “FilmwerkEOS”. Follow the [candidate verification, copy and rollback steps](docs/60D-DIGITAL.md#checking-the-branding-update-on-the-camera).
 
 For complete package updates, follow the inherited clean-card procedure in [TESTING.md](TESTING.md) and the [upstream installation guidance](https://github.com/HNGSeries/mfilm-canon-film-simulation#updating-to-a-new-version). Finish or back up active rolls and all photographs first. Clean installations can reset settings and roll state.
 
@@ -271,7 +277,7 @@ Switch off, open the card door, and wait for the card activity light to stop and
 ```bash
 git clone https://github.com/teezyyoxo/filmwerk-eos.git
 cd filmwerk-eos
-git switch feature/digital-mode
+git switch feature/filmwerk-branding
 ```
 
 The camera build uses the existing Magic Lantern checkout and pinned revision specified in [`ml-dev/setup_wsl.sh`](ml-dev/setup_wsl.sh). Follow the [porting guide](PORTING.md) and [60D build notes](docs/60D-DIGITAL.md#verification-and-build) to prepare a compatible Linux build environment. The build script modifies its Magic Lantern checkout; use a dedicated checkout, not an unrelated working tree.
@@ -286,7 +292,10 @@ From the repository root, after installing the documented host dependencies:
 
 ```bash
 cd ml-dev/filmos/sim
-make
+make out/brandtest out/hudtest
+./out/brandtest
+./out/hudtest --verify-brand
+python3 appearancetest.py
 python3 digitaltest.py
 ./cardtest.sh --sanitize
 ```
@@ -302,7 +311,7 @@ The existing Digital regression covers synthetic capture and file I/O, rollover 
 | [`ml-dev/fork/`](ml-dev/fork/) | Magic Lantern integration and camera-side capture logic |
 | [`ml-dev/films/`](ml-dev/films/) | Film models and color resources |
 | [`docs/`](docs/) | User documentation, validation and project assets |
-| [`site/`](site/) | Inherited project website sources |
+| [`site/`](site/) | Web simulator, English/Thai preview and upstream installation guide |
 
 ### Upstream synchronization
 
@@ -324,12 +333,12 @@ The fork inherits the 0.2.5 code baseline and currently declares `0.3.0` in [VER
 | --- | --- |
 | Digital shooting | Implementation present on 60D; complete physical rollover, recovery and burst testing |
 | Display customization | Implementation present; validate persistence, legibility and additional granular controls |
-| Brand identity | README wordmark and banner; camera splash, interface name and default-theme integration planned |
-| Embedded typography | Verify and, if needed, add the `ë` glyph to the camera font pipeline |
+| Brand identity | Startup animation, status bar, rear plate, About, web preview and optional brand theme implemented. Verify on the 60D LCD |
+| Embedded typography | Embedded ë, text measurement, fitting and legacy-card fallback covered by host tests |
 | Compatibility | Extend independent camera validation without assuming upstream test results transfer |
-| Build automation | Review inherited workflows and add fork-specific build/regression CI where practical |
+| Build automation | Camera workflow includes wordmark, HUD, theme, Digital and update-archive checks. Hosted run pending |
 | Startup | Measure Canon screen exposure; improve the post-load transition without unsafe firmware modifications |
-| Release engineering | Establish fork-specific packages, changelog entries and prerelease validation gates |
+| Release engineering | 60D.111 module-and-font update packaged locally. Prerelease and physical sign-off pending |
 
 ## Contributing and reporting issues
 

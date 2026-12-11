@@ -13,7 +13,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#define FOS_NAME "M" T_DOT "FILM"
+#define FOS_WORDMARK "Filmwërk"
+#define FOS_EOS "EOS"
+#define FOS_NAME FOS_WORDMARK FOS_EOS
 
 /* the first n characters of src (fewer if it is shorter) into dst: the
  * camera's snprintf is Canon's, which doesn't know "%.5s" */
@@ -102,7 +104,7 @@ enum
 /* ---------------------------------------------------------------- settings */
 
 enum { FOS_THEME_CLASSIC, FOS_THEME_OCEAN, FOS_THEME_FOREST, FOS_THEME_VIOLET,
-       FOS_THEME_SUNSET, FOS_THEME_SILVER, FOS_THEME_COUNT };
+       FOS_THEME_SUNSET, FOS_THEME_SILVER, FOS_THEME_FILMWERK, FOS_THEME_COUNT };
 enum { FOS_FONT_SEGMENT, FOS_FONT_BARLOW, FOS_FONT_MATRIX, FOS_FONT_COMPACT, FOS_READOUT_FONTS };
 enum { FOS_START_DIRECT = 0 };
 enum { FOS_BASIC, FOS_REALISTIC, FOS_DIGITAL };
@@ -263,10 +265,19 @@ struct fos_hud
     int batt, batt_exact;       /* as fos_port_battery; batt < 0: not shown */
 };
 
+/* Canon's shooting palette supplies grayscale by percentage. The brand theme
+ * uses the nearest neutral swatches to Carbon and Ivory. */
+static inline int fos_hud_gray_pct(int theme, int light, int pct)
+{
+    int gray = light ? 100 - pct : pct;
+    return theme == FOS_THEME_FILMWERK ? 8 + (86 * gray + 50) / 100 : gray;
+}
+
 struct fos_hud_palette
 {
     uint8_t clear, black, white, red, dark_red;
     uint8_t gray[101];          /* percent -> index */
+    uint8_t wordmark_red;       /* separate from the user-selected readout ink */
 };
 
 void fos_hud_draw(uint8_t *vram, int pitch, const struct fos_hud *h, const struct fos_hud_palette *p);

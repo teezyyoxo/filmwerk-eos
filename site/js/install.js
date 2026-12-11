@@ -7,7 +7,7 @@ import { easyCamera } from './easyinstall.js';
 
 addStrings({
   en: {
-    'ig.nav.try': 'Try it', 'ig.t': 'Put M-Film on your camera',
+    'ig.nav.try': 'Try it', 'ig.download': 'Download M-Film', 'ig.t': 'Put M-Film on your camera',
     'ig.d': 'Step by step, no experience needed. About 15 minutes. Nothing in the camera changes for good: take the card out and it is Canon\'s camera again.',
     'ig.which': 'Your camera',
     'ig.st.issues': 'Works on this camera with a known problem:',
@@ -69,7 +69,7 @@ addStrings({
     'ig.h.more': 'Still stuck? <a class="link" href="https://github.com/HNGSeries/mfilm-canon-film-simulation/issues/new/choose">Ask on GitHub</a>, with your camera and its firmware.',
   },
   th: {
-    'ig.nav.try': 'ลองเล่น', 'ig.t': 'ลง M-Film ในกล้องของคุณ',
+    'ig.nav.try': 'ลองเล่น', 'ig.download': 'ดาวน์โหลด M-Film', 'ig.t': 'ลง M-Film ในกล้องของคุณ',
     'ig.d': 'ทำตามทีละขั้น ไม่ต้องมีความรู้มาก่อน ใช้เวลาประมาณ 15 นาที และไม่มีอะไรในกล้องเปลี่ยนถาวร ถอดการ์ดออกเมื่อไหร่ก็กลับเป็นกล้อง Canon แบบเดิม',
     'ig.which': 'กล้องของคุณ',
     'ig.st.issues': 'ใช้ได้กับรุ่นนี้ แต่มีปัญหาที่รู้แล้ว:',

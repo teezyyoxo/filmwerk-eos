@@ -1,10 +1,9 @@
-Film OS
-=======
+FilmwerkEOS
+===========
 
-M-Film's film camera: the film shelf, the roll, the viewfinder HUD and the
-in-camera darkroom, as a module loaded after boot (build_fork.sh --module).
-Built for one camera; use the one in that camera's M-Film zip.
+FilmwerkEOS brings the M-Film shelf, rolls, viewfinder and darkroom to
+the camera. Use the module built for your camera and Canon firmware.
 
 :Author: HNGSeries
 :License: GPL
-:Summary: M-Film's film OS, loaded after boot
+:Summary: FilmwerkEOS, derived from M-Film by HNGSeries

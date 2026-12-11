@@ -75,3 +75,10 @@ out/devtest-san: $(DEV) ../*.h out/FOSFILMS.BIN Makefile
 out/graintest: graintest.c port_files.c ../fos_dev.c ../fos_print.c ../fos_looks.c ../fos_film.c ../fos_gfx.c ../fos_jpeg.c ../*.h
 	mkdir -p out
 	$(CC) $(CFLAGS) -DFOS_DEV_TEST -o $@ graintest.c port_files.c ../fos_dev.c ../fos_print.c ../fos_looks.c ../fos_film.c ../fos_gfx.c ../fos_jpeg.c -lm
+
+# UTF-8 wordmark through both text renderers and the original card font fallback.
+out/brandtest: brandtest.c fonts.c ../fos_gfx.c ../*.h out/FOSFONT.BIN Makefile
+	$(CC) $(CFLAGS) $(SAN) -o $@ brandtest.c fonts.c ../fos_gfx.c -lm
+
+out/hudtest: hudtest.c fonts.c ../fos_gfx.c ../fos_film.c ../fos_hud.c ../*.h out/FOSFONT.BIN Makefile
+	$(CC) $(CFLAGS) $(SAN) -o $@ $(filter %.c,$^) -lm

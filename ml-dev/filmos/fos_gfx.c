@@ -930,12 +930,26 @@ static void draw_glyph(struct fos_canvas *cv, const struct fos_font *f, const st
     }
 }
 
+/* Existing strings use single-byte punctuation. Only the wordmark needs
+ * UTF-8. A v1 card font made before this glyph was added still has 'e'. */
+static int next_text_char(const struct fos_font *f, const char **str)
+{
+    const unsigned char *s = (const unsigned char *) *str;
+    if (s[0] == 0xC3 && s[1] == 0xAB)
+    {
+        *str += 2;
+        return f->lut && f->lut[FOS_GLYPH_E_DIAERESIS] != 0xFF ? FOS_GLYPH_E_DIAERESIS : 'e';
+    }
+    (*str)++;
+    return *s;
+}
+
 int fos_text_w(const struct fos_font *f, const char *s, int track)
 {
     int pen = 0, prev = 0;
-    for (; *s; s++)
+    while (*s)
     {
-        int ch = (uint8_t) *s;
+        int ch = next_text_char(f, &s);
         const struct fos_glyph *g = glyph_of(f, ch);
         if (!g) continue;
         if (prev) pen += kern_of(f, prev, ch) + track;
@@ -951,9 +965,9 @@ int fos_text(struct fos_canvas *cv, const struct fos_font *f, int x, int y, cons
     int ramp = FC_RAMP(c), lv = LV12(FC_LEVEL(c));
     int solid = fos_ix(c);
     int pen = x * 16, prev = 0;
-    for (; *s; s++)
+    while (*s)
     {
-        int ch = (uint8_t) *s;
+        int ch = next_text_char(f, &s);
         const struct fos_glyph *g = glyph_of(f, ch);
         if (!g) continue;
         if (prev) pen += kern_of(f, prev, ch) + track;
@@ -967,16 +981,17 @@ int fos_text(struct fos_canvas *cv, const struct fos_font *f, int x, int y, cons
 int fos_text_fit(struct fos_canvas *cv, const struct fos_font *f, int x, int y, const char *s, fcol c, int alpha, int track, int maxw)
 {
     if (fos_text_w(f, s, track) <= maxw) return fos_text(cv, f, x, y, s, c, alpha, track);
+    if (fos_text_w(f, T_ELLIPSIS, track) > maxw) return 0;
     /* cut at a word if one ends in the last third, then the ellipsis */
     char b[160];
     int n = 0;
-    while (s[n] && n < (int) sizeof(b) - 2) n++;
-    int ell = fos_text_w(f, T_ELLIPSIS, track);
+    while (n < (int) sizeof(b) - 2 && s[n]) n++;
     while (n > 0)
     {
+        if ((uint8_t) s[n] == 0xAB && (uint8_t) s[n - 1] == 0xC3) n--;
         memcpy(b, s, (size_t) n);
-        b[n] = 0;
-        if (fos_text_w(f, b, track) + ell <= maxw) break;
+        memcpy(b + n, T_ELLIPSIS, 2);
+        if (fos_text_w(f, b, track) <= maxw) break;
         n--;
     }
     int cut = n;
@@ -1013,9 +1028,9 @@ int fos_text_map(uint8_t *px, int pitch, int w, int h, const struct fos_font *f,
                  const char *s, const uint8_t map[16], int track)
 {
     int pen = x * 16, prev = 0;
-    for (; *s; s++)
+    while (*s)
     {
-        int ch = (uint8_t) *s;
+        int ch = next_text_char(f, &s);
         const struct fos_glyph *g = glyph_of(f, ch);
         if (!g) continue;
         if (prev) pen += kern_of(f, prev, ch) + track;

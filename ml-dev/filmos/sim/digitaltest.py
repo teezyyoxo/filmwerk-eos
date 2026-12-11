@@ -78,7 +78,14 @@ int main(int argc, char **argv) {
         for (unsigned i=0;i<sizeof(state)/sizeof(*state);i++)
             assert(fread(state[i],sizeof(int),1,f)==1);
         fclose(f);
+        assert(colour_theme == FOS_THEME_FILMWERK && lv_theme == FOS_THEME_OCEAN &&
+               plate_theme == FOS_THEME_SILVER);
         card.file_number=last_file_number; card.folder_number=roll_folder;
+    }
+    else {
+        colour_theme = FOS_THEME_FILMWERK;
+        lv_theme = FOS_THEME_OCEAN;
+        plate_theme = FOS_THEME_SILVER;
     }
     restore_batch();
     if (roll_loaded) {
