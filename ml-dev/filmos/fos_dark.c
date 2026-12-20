@@ -22,14 +22,14 @@
 static struct dark_mem
 {
     struct fos_lab_roll rolls[MAX_ROLLS];
-    uint8_t marked[MAX_ROLLS];
+    uint8_t marks[250];          /* one bit per card and roll */
+    int last_print;
     int queue[MAX_ROLLS];
     struct fos_lab_frame frames[FOS_MAX_FRAMES], meta[FOS_MAX_FRAMES];
     char paths[FOS_MAX_FRAMES][64];
     struct fos_print print;
 } *dm;
 #define rolls   (dm->rolls)
-#define marked  (dm->marked)
 #define queue   (dm->queue)
 #define pv_meta (dm->meta)
 #define pv_print (dm->print)
@@ -60,25 +60,52 @@ void dark_free()
     dm = 0;
     nrolls = 0;
     catalog_page = 0;
+    catalog_pages = 1;
 }
 
 static void rescan()
 {
-    nrolls = dm ? fos_lab_scan(rolls, MAX_ROLLS, &catalog_page, &catalog_pages) : 0;
+    nrolls = dm ? fos_lab_scan(rolls, MAX_ROLLS, &catalog_page, &catalog_pages, dm->frames) : 0;
 }
 
-static int roll_index(int number)
+static int roll_index(int key)
 {
     for (int i = 0; i < nrolls; i++)
-        if (rolls[i].number == number) return i;
+        if (rolls[i].key == key) return i;
     return -1;
 }
 
-/* developed: every frame has its print and the contact sheet is there;
- * waiting: shot, out of the camera, and a print or the sheet missing
- * (developing again skips the prints already made) */
-/* developed: every frame printed, and every print in DCIM as a JPEG */
-static int is_developed(const struct fos_lab_roll *r) { return r->sheet && r->developed >= r->shot && r->jpegs >= r->developed; }
+static int marked(int i)
+{
+    if (i < 0 || i >= nrolls) return 0;
+    int k = rolls[i].key;
+    return (dm->marks[k / 8] >> (k % 8)) & 1;
+}
+
+static void toggle_mark(int i)
+{
+    int k = rolls[i].key;
+    dm->marks[k / 8] ^= 1u << (k % 8);
+}
+
+/* A new batch can push the requested roll onto another page. */
+static int locate_roll(int key)
+{
+    int i = roll_index(key), start = catalog_page;
+    if (i >= 0 || !dm) return i;
+    for (int p = 0; p < catalog_pages; p++)
+    {
+        if (p == start) continue;
+        catalog_page = p;
+        rescan();
+        i = roll_index(key);
+        if (i >= 0) return i;
+    }
+    if (catalog_page != start) { catalog_page = start; rescan(); }
+    return -1;
+}
+
+static int is_developed(const struct fos_lab_roll *r) { return r->sheet && r->pending == 0; }
 /* Basic mode: a finished roll still in the camera waits too; developing it finishes it (fos_port_action) */
 static int finished_in_camera(const struct fos_lab_roll *r) { return r->in_camera && (ui_digital() || (!ui_realistic() && r->shot >= r->exposures)); }
 static int is_waiting(const struct fos_lab_roll *r)
@@ -146,7 +173,7 @@ static int count_waiting(int *frames)
 {
     int n = 0, f = 0;
     for (int i = 0; i < nrolls; i++)
-        if (is_waiting(&rolls[i])) { n++; f += rolls[i].shot - (rolls[i].jpegs < rolls[i].developed ? rolls[i].jpegs : rolls[i].developed); }
+        if (is_waiting(&rolls[i])) { n++; f += rolls[i].pending; }
     if (frames) *frames = f;
     return n;
 }
@@ -154,7 +181,7 @@ static int count_waiting(int *frames)
 static int count_marked()
 {
     int n = 0;
-    for (int i = 0; i < nrolls; i++) n += marked[i] && is_waiting(&rolls[i]);
+    for (int i = 0; i < nrolls; i++) n += marked(i) && is_waiting(&rolls[i]);
     return n;
 }
 
@@ -197,7 +224,7 @@ static void dark_hints()
     else snprintf(dev, sizeof(dev), catalog_pages > 1 ? "Develop page" : "Develop all");
     struct hint h[5];
     int n = 0;
-    if (r && is_waiting(r)) h[n++] = (struct hint) { "SET", marked[dk_sel] ? "Unmark" : "Mark" };
+    if (r && is_waiting(r)) h[n++] = (struct hint) { "SET", marked(dk_sel) ? "Unmark" : "Mark" };
     else if (r && has_prints(r)) h[n++] = (struct hint) { "SET", "Prints" };
     if (count_waiting(0)) h[n++] = (struct hint) { FOS_KEY_INFO, dev };
     if (r && !r->in_camera) h[n++] = (struct hint) { "<", "Delete" };
@@ -205,7 +232,7 @@ static void dark_hints()
     h[n++] = (struct hint) { "MENU", "Back" };
     ui_bg_restore(0, HINTS_Y, FOS_W, FOS_H - HINTS_Y);
     ui_hints(h, n);
-    dk_hints_for = dk_sel * 2 + marked[dk_sel];
+    dk_hints_for = dk_sel * 2 + marked(dk_sel);
 }
 
 void dark_enter(int arg)
@@ -213,8 +240,7 @@ void dark_enter(int arg)
     fos_port_roll(&ui_roll);
     dark_mem();
     rescan();
-    if (dm) memset(marked, 0, sizeof(marked));
-    int i = arg ? roll_index(arg) : -1;
+    int i = arg ? locate_roll(arg) : -1;
     if (i < 0)
     {
         /* the newest roll waiting, else the newest */
@@ -234,7 +260,7 @@ void dark_enter(int arg)
 }
 
 void dark_queue_clear();
-void dark_queue_add(int roll);
+static void queue_key(int key);
 
 static void dark_develop()
 {
@@ -242,7 +268,7 @@ static void dark_develop()
     int nm = count_marked();
     dark_queue_clear();
     for (int i = nrolls - 1; i >= 0; i--)
-        if (is_waiting(&rolls[i]) && (!nm || marked[i]))
+        if (is_waiting(&rolls[i]) && (!nm || marked(i)))
         {
             if (finished_in_camera(&rolls[i]))
             {
@@ -255,8 +281,10 @@ static void dark_develop()
                     return;
                 }
             }
-            dark_queue_add(rolls[i].number);
+            queue_key(rolls[i].key);
         }
+    for (int i = 0; i < nrolls; i++)
+        if (marked(i)) toggle_mark(i);
     ui_go(SCR_DEVELOP, 0, GO_FADE);
 }
 
@@ -318,21 +346,21 @@ void dark_key(int k)
             if (r->in_camera && (k == FK_LEFT || !finished_in_camera(r)))
                 ui_toast(ui_realistic() ? "Still in the camera " T_MDASH " rewind it first"
                                         : "Still in the camera " T_MDASH " finish it on the Roll page first");
-            else if (k == FK_LEFT && (r->digital || ui_digital()))
+            else if (k == FK_LEFT && (r->unsafe || r->digital || ui_digital()))
             {
                 if (has_prints(r) || r->jpegs) dk_ask = DEL_PRINTS;
                 else ui_toast("Originals are kept");
             }
             else if (k == FK_LEFT) dk_ask = has_prints(r) || r->jpegs ? DEL_WHICH : DEL_WHOLE;   /* no prints: no choice */
-            else if (is_waiting(r) && k == FK_SET) marked[dk_sel] ^= 1;
-            else if (has_prints(r)) ui_go(SCR_PRINTS, r->number, GO_FADE);
+            else if (is_waiting(r) && k == FK_SET) toggle_mark(dk_sel);
+            else if (has_prints(r)) ui_go(SCR_PRINTS, r->key, GO_FADE);
             break;
         case FK_INFO:
             if (count_waiting(0)) dk_ask = ASK_DEVELOP;
             else ui_toast(nrolls ? "Nothing to develop" : "No rolls yet");
             break;
         case FK_PLAY:
-            ui_go(SCR_PRINTS, r && has_prints(r) ? r->number : 0, GO_FADE);
+            ui_go(SCR_PRINTS, r && has_prints(r) ? r->key : 0, GO_FADE);
             break;
         case FK_MENU:
             ui_go(SCR_HOME, HOME_DARK, GO_POP);
@@ -347,11 +375,12 @@ void dark_key(int k)
 /* the confirmed Delete roll, with the sheet down and the toast up */
 static void dark_delete()
 {
+    if (marked(dk_sel)) toggle_mark(dk_sel);
     int left = fos_lab_delete(&rolls[dk_sel], dk_doing == DEL_WHOLE, dm->frames);
     dk_doing = DEL_NONE;
-    ui_toast(left ? "Not all of it could be deleted" : "Deleted");
+    ui_toast(left < 0 ? "Cannot verify roll. Originals kept." : left ? "Not all of it could be deleted" : "Deleted");
     rescan();
-    memset(marked, 0, sizeof(marked));
+    dk_hints_for = -1;
     if (dk_sel >= nrolls) dk_sel = nrolls > 0 ? nrolls - 1 : 0;
     dark_bake();
     ui_clobbered = 1;
@@ -388,18 +417,18 @@ static void dark_row(int i, int y)
     const struct fos_lab_roll *r = &rolls[i];
     int sel = i == dk_sel;
     int x = DK_X + 20;
-    if (is_waiting(r)) mark_dot(x + 12, y + DK_ROW / 2, marked[i]);
+    if (is_waiting(r)) mark_dot(x + 12, y + DK_ROW / 2, marked(i));
     else ui_icon(r->in_camera ? ICON_FILM : ICON_PRINTS, x + 12, y + DK_ROW / 2, sel ? C_TEXT2 : C_TEXT3, OPAQUE);
     char b[96];
     /* a film that has left the shelf: by the name its log has, not as the film it would fall back to */
     fos_text(cv, &fos_font_mdb, x + 42, y + 27, r->gone[0] ? r->gone : fos_films[r->film].name, sel ? C_TEXT : C_TEXT2, OPAQUE, 0);
     const char *when = r->last[0] ? r->last : r->loaded;
-    snprintf(b, sizeof(b), "Roll %03d " T_DOT " %d frame%s " T_DOT " %s", r->number, r->shot, r->shot == 1 ? "" : "s", short_date(when));
+    snprintf(b, sizeof(b), "%sRoll %03d " T_DOT " %d frame%s " T_DOT " %s", fos_lab_slot(r->key), r->number, r->shot, r->shot == 1 ? "" : "s", short_date(when));
     fos_text(cv, &fos_font_sm, x + 42, y + 48, b, C_TEXT3, OPAQUE, 0);
     fcol c;
     if (r->in_camera && !finished_in_camera(r)) { snprintf(b, sizeof(b), "IN CAMERA"); c = C_TEXT3; }
     else if (is_developed(r)) { snprintf(b, sizeof(b), "DEVELOPED"); c = C_TEXT3; }
-    else if (r->developed) { snprintf(b, sizeof(b), "%d OF %d DEVELOPED", r->developed, r->shot); c = C_ACCENT; }
+    else if (r->developed) { snprintf(b, sizeof(b), "%d OF %d READY", r->shot - r->pending, r->shot); c = C_ACCENT; }
     else { snprintf(b, sizeof(b), "TO DEVELOP"); c = C_ACCENT; }
     fos_text_r(cv, &fos_font_xs, DK_X + DK_W - 24, y + 36, b, c, OPAQUE, 48);
 }
@@ -419,13 +448,15 @@ static void dark_sheet()
         char eta[32], alt[24];
         int nm = count_marked(), frames = 0, n = 0, size = cur_size(), exact;
         for (int i = 0; i < nrolls; i++)
-            if (is_waiting(&rolls[i]) && (!nm || marked[i]))
+            if (is_waiting(&rolls[i]) && (!nm || marked(i)))
             {
                 n++;
-                frames += rolls[i].shot - (rolls[i].jpegs < rolls[i].developed ? rolls[i].jpegs : rolls[i].developed);
+                frames += rolls[i].pending;
             }
         format_eta(eta, sizeof(eta), frames, ms_per_frame[size], 0);
         if (fos_port_battery(&exact) <= 10) snprintf(t, sizeof(t), "The battery is low. Develop?");
+        else if (nm) snprintf(t, sizeof(t), "Develop %d marked on this page?", n);
+        else if (catalog_pages > 1) snprintf(t, sizeof(t), "Develop %d on page %d?", n, catalog_page + 1);
         else snprintf(t, sizeof(t), "Develop %d roll%s?", n, n == 1 ? "" : "s");
         snprintf(b, sizeof(b), "%d frame%s " T_DOT " %s: %s " T_DOT " %s", frames, frames == 1 ? "" : "s", names[size], what[size], eta);
         snprintf(alt, sizeof(alt), "Size: %s", names[size]);
@@ -433,7 +464,8 @@ static void dark_sheet()
         return;
     }
     int which = dk_said == DEL_WHICH, prints = dk_said == DEL_PRINTS;
-    snprintf(t, sizeof(t), which ? "Delete roll %03d?" : prints ? "Delete its prints?" : "Delete all of roll %03d?", r->number);
+    snprintf(t, sizeof(t), which ? "Delete %sroll %03d?" : prints ? "Delete prints of %sroll %03d?" : "Delete all of %sroll %03d?",
+             fos_lab_slot(r->key), r->number);
     snprintf(b, sizeof(b), "Its %d frame%s, prints and log. They can't come back.", r->shot, r->shot == 1 ? "" : "s");
     /* which part: SET, INFO; then sure? SET */
     ui_sheet3(dk_sheet.x, t, which ? "Prints only keeps the RAW files and the log." : prints ? "Its JPEGs in DCIM go too." : b,
@@ -456,7 +488,7 @@ void dark_draw()
         fos_text_c(cv, &fos_font_md, 360, DK_Y + 120, "Not enough memory for the darkroom.", C_TEXT3, OPAQUE, 0);
         return;
     }
-    if (dk_hints_for != dk_sel * 2 + marked[dk_sel]) dark_hints();
+    if (dk_hints_for != dk_sel * 2 + marked(dk_sel)) dark_hints();
 
     int y0 = DK_Y - 4, y1 = DK_Y + DK_ROWS * DK_ROW + 4;
     struct fos_canvas save = *cv;
@@ -539,7 +571,8 @@ void dark_draw()
 static int nqueue, qi;
 static char dcim_dir[128];              /* the roll's JPEG folder, or "" */
 static int nframes, fi, roll_ready;
-static int cur_roll, cur_film, cur_frame;
+static int cur_roll, cur_key, cur_film, cur_frame;
+static const struct fos_lab_roll *batch;
 static const char *cur_gone;            /* the roll's film, if it has left the shelf: its frames are not developed */
 static struct fos_dev *dev;
 static int frame_t0;
@@ -569,14 +602,8 @@ static char eta_drawn[64];
 static char last_error[72];             /* why the last frame that failed did */
 
 void dark_queue_clear() { nqueue = 0; }
-void dark_queue_add(int roll) { if (dark_mem() && nqueue < MAX_ROLLS) queue[nqueue++] = roll; }
-
-static int file_exists(const char *path)
-{
-    void *f = fos_port_open(path, 0);
-    if (f) fos_port_close(f);
-    return f != 0;
-}
+static void queue_key(int key) { if (dark_mem() && nqueue < MAX_ROLLS) queue[nqueue++] = key; }
+void dark_queue_add(int roll) { queue_key(fos_lab_key(roll)); }
 
 /* the print's picture, small and grey, for the tray */
 static void load_tray_image(const char *path)
@@ -631,11 +658,23 @@ static void next_job()
     {
         if (!roll_ready)
         {
-            cur_roll = queue[qi];
-            int ri = roll_index(cur_roll);
-            cur_film = ri >= 0 ? rolls[ri].film : 0;
-            cur_gone = ri >= 0 && rolls[ri].gone[0] ? rolls[ri].gone : 0;
-            nframes = fos_lab_frames(cur_roll, dm->frames, FOS_MAX_FRAMES);
+            cur_key = queue[qi];
+            int ri = roll_index(cur_key);
+            batch = ri >= 0 ? &rolls[ri] : 0;
+            nframes = batch ? fos_lab_frames(batch, dm->frames, FOS_MAX_FRAMES) : -1;
+            if (!batch || nframes != batch->shot || fos_lab_prepare(cur_key) < 0)
+            {
+                snprintf(last_error, sizeof(last_error), "Check roll %03d and card", cur_key / 2);
+                fos_port_log(last_error);
+                int skipped = batch ? batch->pending : 1;
+                failed_frames += skipped;
+                done_frames += skipped;
+                qi++;
+                continue;
+            }
+            cur_roll = batch->number;
+            cur_film = batch->film;
+            cur_gone = batch->gone[0] ? batch->gone : 0;
             {
                 char msg[96];
                 int raws = 0;
@@ -644,13 +683,12 @@ static void next_job()
                          fos_films[cur_film].key, nframes, raws);
                 fos_port_log(msg);
             }
-            fos_lab_prepare(cur_roll);
             /* the roll's JPEGs go in DCIM, in a folder named for the day
              * its first frame was shot and the film */
             const char *first = 0;
             for (int i = 0; i < nframes; i++)
                 if (dm->frames[i].when[0] && (!first || strcmp(dm->frames[i].when, first) < 0)) first = dm->frames[i].when;
-            if (fos_lab_dcim_dir(dcim_dir, sizeof(dcim_dir), cur_roll, cur_film, first) < 0)
+            if (fos_lab_dcim_dir(dcim_dir, sizeof(dcim_dir), batch, first) < 0)
             {
                 dcim_dir[0] = 0;
                 fos_port_log("darkroom: no folder for the JPEGs in DCIM");
@@ -668,7 +706,8 @@ static void next_job()
         while (fi < nframes)
         {
             const struct fos_lab_frame *f = &dm->frames[fi++];
-            fos_lab_print_path(path, sizeof(path), cur_roll, f->no);
+            if (fos_lab_ready(batch, f->no)) continue;
+            fos_lab_print_path(path, sizeof(path), cur_key, f->no);
             /* its JPEG in DCIM: IMG_0102.CR2 -> IMG_0102.JPG */
             char jpeg[160] = "";
             if (dcim_dir[0])
@@ -677,8 +716,6 @@ static void next_job()
                 char name[9];
                 snprintf(jpeg, sizeof(jpeg), "%s/%s.JPG", dcim_dir, cut_copy(name, sizeof(name), base ? base + 1 : f->cr2, 8));
             }
-            /* developed before (and, by this version, written to DCIM too) */
-            if (file_exists(path) && (!jpeg[0] || f->missing || file_exists(jpeg))) continue;
             if (cur_gone)
             {
                 /* shot on a film that has left the shelf: not developed as some other film. The RAWs stay. */
@@ -724,6 +761,13 @@ static void next_job()
                 done_frames++;
                 continue;
             }
+            if (!jpeg[0])
+            {
+                snprintf(last_error, sizeof(last_error), "Cannot create the JPEG folder");
+                failed_frames++;
+                done_frames++;
+                continue;
+            }
             cur_frame = f->no;
             dev = fos_dev_start(f->cr2, path, cur_film, f->no, f->when, f->fstop);
             if (dev && jpeg[0]) fos_dev_jpeg(dev, jpeg);
@@ -731,7 +775,7 @@ static void next_job()
             {
                 /* the bigger print: the JPEG at that size, and a file to zoom into beside the print */
                 char zoom[64];
-                fos_lab_zoom_path(zoom, sizeof(zoom), cur_roll, f->no);
+                fos_lab_zoom_path(zoom, sizeof(zoom), cur_key, f->no);
                 fos_dev_big(dev, dv_size, zoom);
             }
             if (dev && fos_port_get(FS_STAMP)) fos_dev_stamp(dev, 1);
@@ -750,11 +794,15 @@ static void next_job()
         const char *pp[FOS_MAX_FRAMES];
         for (int i = 0; i < nframes; i++)
         {
-            fos_lab_print_path(dm->paths[i], sizeof(dm->paths[i]), cur_roll, i + 1);
+            fos_lab_print_path(dm->paths[i], sizeof(dm->paths[i]), cur_key, i + 1);
             pp[i] = dm->paths[i];
         }
-        fos_lab_print_path(path, sizeof(path), cur_roll, 0);
-        if (!fos_dev_sheet(path, cur_film, pp, nframes)) fos_port_log("darkroom: can't write the contact sheet");
+        fos_lab_print_path(path, sizeof(path), cur_key, 0);
+        if (!fos_dev_sheet(path, cur_film, pp, nframes))
+        {
+            snprintf(last_error, sizeof(last_error), "Cannot write contact sheet %03d", cur_roll);
+            fos_port_log(last_error);
+        }
         rolls_done++;
         qi++;
         roll_ready = 0;
@@ -780,7 +828,7 @@ static void frame_finished(int ok)
         fos_port_log(msg);
         /* onto the paper, and into the row */
         char path[64];
-        fos_lab_print_path(path, sizeof(path), cur_roll, cur_frame);
+        fos_lab_print_path(path, sizeof(path), cur_key, cur_frame);
         load_tray_image(path);
         tray_print = 1;
         tray_t = 0;
@@ -847,15 +895,23 @@ void develop_enter(int arg)
     if (!dark_mem()) nqueue = 0;
     /* Keep the selected page stable if closing the active Digital batch
      * added a new log between confirmation and development. */
-    if (!ui_digital() || !nrolls) rescan();
+    if (ui_from() != SCR_DARK || !nrolls)
+    {
+        rescan();
+        if (nqueue == 1) locate_roll(queue[0]);
+    }
     total_frames = done_frames = failed_frames = rolls_done = 0;
     jpeg_frames = 0;
     for (int i = 0; i < nqueue; i++)
     {
         int ri = roll_index(queue[i]);
-        if (ri >= 0) total_frames += rolls[ri].shot - rolls[ri].developed;
+        total_frames += ri >= 0 ? rolls[ri].pending : 1;
     }
     qi = 0; roll_ready = 0; dev = 0;
+    cur_key = nqueue ? queue[0] : 0;
+    char summary[80];
+    snprintf(summary, sizeof(summary), "darkroom: queued %d rolls, %d frames", nqueue, total_frames);
+    fos_port_log(summary);
     last_error[0] = 0;
     finished = nqueue == 0;
     asking_stop = 0;
@@ -906,7 +962,7 @@ void develop_key(int k)
     }
     if (asking_stop)
     {
-        if (k == FK_SET) { asking_stop = 0; ui_go(SCR_DARK, cur_roll, GO_FADE); }
+        if (k == FK_SET) { asking_stop = 0; ui_go(SCR_DARK, cur_key, GO_FADE); }
         else if (k == FK_MENU) asking_stop = 0;
         ui_clobbered = 1;
         return;
@@ -914,7 +970,7 @@ void develop_key(int k)
     switch (k)
     {
         case FK_MENU:
-            if (finished) ui_go(SCR_DARK, cur_roll, GO_FADE);
+            if (finished) ui_go(SCR_DARK, cur_key, GO_FADE);
             else asking_stop = 1;
             ui_clobbered = 1;
             break;
@@ -1102,7 +1158,7 @@ static void text_lines_c(const struct fos_font *f, int cx, int y, int dy, int w,
 /* how long is left, as the panel says it */
 static void develop_eta(char *buf, int size)
 {
-    int left = total_frames - done_frames;
+    int left = fos_clamp(total_frames - done_frames, 0, total_frames);
     int per = ms_per_frame[fos_clamp(dv_made >= 0 ? dv_made : dv_size, 0, FOS_SIZES - 1)];
     int spent = dev ? ui_now - frame_t0 : 0;
     char eta[32];
@@ -1142,9 +1198,10 @@ static void draw_panel()
         fos_text_c(cv, &fos_font_lg, PANEL_CX, 140, b, SL_TEXT, OPAQUE, 0);
         snprintf(b, sizeof(b), "%d print%s", done_frames - failed_frames, done_frames - failed_frames == 1 ? "" : "s");
         fos_text_c(cv, &fos_font_sm, PANEL_CX, 166, b, SL_TEXT2, OPAQUE, 0);
-        if (failed_frames)
+        if (last_error[0])
         {
-            snprintf(b, sizeof(b), "%d frame%s could not be developed", failed_frames, failed_frames == 1 ? "" : "s");
+            if (failed_frames) snprintf(b, sizeof(b), "%d frame%s could not be developed", failed_frames, failed_frames == 1 ? "" : "s");
+            else snprintf(b, sizeof(b), "Check the card");
             fos_text_c(cv, &fos_font_sm, PANEL_CX, BAR_Y + 40, b, SL_TEXT2, OPAQUE, 0);
             text_lines_c(&fos_font_xs, PANEL_CX, BAR_Y + 62, 16, PANEL_W, last_error, SL_TEXT3);
         }
@@ -1272,7 +1329,7 @@ static void pv_zoom_open()
     char path[64];
     pv_zoom_close();
     if (!pv_mode || pv_roll < 0) return;
-    fos_lab_zoom_path(path, sizeof(path), rolls[pv_roll].number, pv_cur);
+    fos_lab_zoom_path(path, sizeof(path), rolls[pv_roll].key, pv_cur);
     if (!fos_zoom_open(path, &pv_zf)) return;
     /* a level where the picture is at least half as big again as it was
      * on the level before, down to the file's own pixels */
@@ -1314,6 +1371,22 @@ static int prints_roll_at(int from, int dir)
     return -1;
 }
 
+/* At either end restore the original page so its metadata still
+ * matches the displayed sheet. Skip intervening pages without prints. */
+static int find_print(int from, int dir)
+{
+    int start = catalog_page;
+    int i = prints_roll_at(from, dir);
+    while (i < 0 && catalog_page + dir >= 0 && catalog_page + dir < catalog_pages)
+    {
+        catalog_page += dir;
+        rescan();
+        i = prints_roll_at(dir > 0 ? 0 : nrolls - 1, dir);
+    }
+    if (i < 0 && catalog_page != start) { catalog_page = start; rescan(); }
+    return i;
+}
+
 static void pv_load()
 {
     char path[64];
@@ -1321,7 +1394,8 @@ static void pv_load()
     pv_have = 0;
     if (pv_roll < 0) return;
     const struct fos_lab_roll *r = &rolls[pv_roll];
-    fos_lab_print_path(path, sizeof(path), r->number, pv_mode ? pv_cur : 0);
+    dm->last_print = r->key;
+    fos_lab_print_path(path, sizeof(path), r->key, pv_mode ? pv_cur : 0);
     pv_have = fos_print_load(path, &pv_print);
     if (!pv_have)
     {
@@ -1348,14 +1422,20 @@ void prints_enter(int arg)
     arg &= ~PRINTS_ALONE;
     pv_have = 0;
     dark_mem();
+    if (!arg && dm) arg = dm->last_print;
+    if (!arg) catalog_page = 0;
     rescan();
-    int i = arg ? roll_index(arg) : -1;
-    if (i < 0 || !has_prints(&rolls[i])) i = prints_roll_at(0, 1);
+    int i = arg ? locate_roll(arg) : -1;
+    if (i < 0 || !has_prints(&rolls[i]))
+    {
+        if (catalog_page) { catalog_page = 0; rescan(); }
+        i = find_print(0, 1);
+    }
     pv_roll = i;
     pv_mode = 0;
     pv_cur = 1;
     pv_frames = i >= 0 ? rolls[i].shot : 0;
-    if (i >= 0) fos_lab_frames(rolls[i].number, pv_meta, FOS_MAX_FRAMES);
+    if (i >= 0) fos_lab_frames(&rolls[i], pv_meta, FOS_MAX_FRAMES);
     pv_have = 0;
     pv_state = i >= 0 ? PV_WAIT : PV_NONE;
     pv_t = 0;
@@ -1396,7 +1476,7 @@ static void pv_back()
 {
     if (pv_alone) ui_leave();
     else if (ui_from() == SCR_DARK || ui_from() == SCR_DEVELOP)
-        ui_go(SCR_DARK, pv_roll >= 0 ? rolls[pv_roll].number : 0, GO_FADE);
+        ui_go(SCR_DARK, pv_roll >= 0 ? rolls[pv_roll].key : 0, GO_FADE);
     else ui_go(SCR_HOME, HOME_DARK, GO_FADE);
 }
 
@@ -1465,13 +1545,13 @@ void prints_key(int k)
             else
             {
                 /* the other rolls: newer to the left */
-                int to = prints_roll_at(pv_roll + (k == FK_WHEEL_L ? -1 : 1), k == FK_WHEEL_L ? -1 : 1);
+                int to = find_print(pv_roll + (k == FK_WHEEL_L ? -1 : 1), k == FK_WHEEL_L ? -1 : 1);
                 if (to >= 0)
                 {
                     pv_roll = to;
                     pv_frames = rolls[to].shot;
                     pv_cur = 1;
-                    fos_lab_frames(rolls[to].number, pv_meta, FOS_MAX_FRAMES);
+                    fos_lab_frames(&rolls[to], pv_meta, FOS_MAX_FRAMES);
                     pv_go(NEXT_LOAD);
                 }
             }
@@ -1656,7 +1736,7 @@ void prints_draw()
         memset(&cv->px[y * cv->pitch], PX_PANEL, FOS_W * INFO_H);
         memset(&cv->px[y * cv->pitch], PX_LINE, FOS_W);
         const struct fos_lab_frame *m = pv_cur >= 1 && pv_cur <= FOS_MAX_FRAMES ? &pv_meta[pv_cur - 1] : 0;
-        snprintf(b, sizeof(b), "ROLL %03d", r->number);
+        snprintf(b, sizeof(b), "%sROLL %03d", fos_lab_slot(r->key), r->number);
         int x = 20 + ui_photo_text(&fos_font_xs, 20, y + 28, b, 1, 0);
         snprintf(b, sizeof(b), "%s " T_DOT " frame %d of %d", fos_films[r->film].name, pv_cur, pv_frames);
         x += 14 + ui_photo_text(&fos_font_sm, x + 14, y + 28, b, 0, 0);

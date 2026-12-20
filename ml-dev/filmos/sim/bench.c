@@ -10,7 +10,7 @@ void *fos_port_alloc(int size) { return malloc(size); }
 void fos_port_free(void *p) { free(p); }
 int fos_port_get(int s) { return 0; }
 void fos_port_set(int s, int v) {}
-void fos_port_action(int a, int x, int y) {}
+int fos_port_action(int a, int x, int y) { return 1; }
 void fos_port_roll(struct fos_roll *r) { r->loaded = 0; }
 void fos_port_clock(char *b, int n) { snprintf(b, n, "09:41"); }
 int fos_port_battery(int *exact) { if (exact) *exact = 1; return 82; }

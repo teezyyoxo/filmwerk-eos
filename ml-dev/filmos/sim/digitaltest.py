@@ -34,7 +34,16 @@ prefix = r"""
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define dbg(...) ((void)0)
 #define NotifyBox(...) ((void)0)
-#define get_ms_clock() 100
+static unsigned ms = 100;
+static int writing, short_write;
+#define get_ms_clock() ms
+#define job_state_ready_to_take_pic() (!writing)
+#define fos_port_alloc malloc
+#define fos_port_free free
+static int checkpoint_write(void *f, const void *p, int n) {
+    return fos_port_write(f, p, short_write ? n/2 : n);
+}
+#define fos_port_write checkpoint_write
 #define beep() ((void)0)
 #define beep_times(n) ((void)0)
 #define saves_raw() 1
@@ -71,7 +80,49 @@ code = (prefix + state + "\n" +
         section("static void update_log_path", "/* ---------------------------------------------------------------- camera settings") +
         section("#if FOS_DIGITAL_CAMERA\n/* Roll IDs", "/* ---------------------------------------------------------------- the film OS host") +
         "\nstatic int *state[]={" + pointers + "};\n" + r"""
+static void edge_case(const char *test) {
+    film_mode=FOS_DIGITAL;
+    card.file_number=100;
+    assert(load_roll(0,36,100,100));
+    if (!strcmp(test,"checkpoint") || !strcmp(test,"short") || !strcmp(test,"changed")) {
+        card.file_number=136;
+        assert(poll_frames() && frames_shot==36);
+        card.file_number++;
+        if (!strcmp(test,"checkpoint")) assert(!rename("B:/ML/SETTINGS","B:/ML/SAVED"));
+        else short_write=1;
+        for (int k=0;k<20;k++) {
+            ms+=500;
+            assert(!poll_frames() && log_error && last_file_number==136 && roll_number==1);
+        }
+        if (!strcmp(test,"checkpoint")) assert(!rename("B:/ML/SAVED","B:/ML/SETTINGS"));
+        if (!strcmp(test,"changed")) {
+            FILE *log=fopen("B:/DCIM/100CANON/ROLL_002.TXT","ab");
+            assert(log); fputs("# touched by another writer\n",log); fclose(log);
+        }
+        short_write=0;
+        ms+=3100;
+        assert(poll_frames() && !log_error && frames_shot==1 && last_file_number==137);
+        assert(roll_number==(!strcmp(test,"changed") ? 3 : 2));
+        restore_batch();
+        assert(frames_shot==1 && last_file_number==137 && roll_film==0);
+        assert(!rename("B:/ML/SETTINGS","B:/ML/SAVED"));
+        assert(!load_roll(1,36,100,137) && roll_film==0 && frames_shot==1);
+        return;
+    }
+    int stale=!strcmp(test,"stale"), moved=!strcmp(test,"folder");
+    card.file_number=stale || moved ? 107 : 601;
+    if (moved) card.folder_number=101;
+    if (stale) restore_batch();  /* Canon's real counter is ahead of the log */
+    assert(!poll_frames() && frames_shot==0);
+    ms+=1600; writing=1;
+    assert(!poll_frames() && frames_shot==0);
+    writing=0;
+    assert(poll_frames() && last_file_number==card.file_number);
+    assert(frames_shot==(!strcmp(test,"gap") ? 2 : (stale || moved) ? 1 : 0));
+    assert(poll_frames() && roll_number==(moved ? 2 : 1));
+}
 int main(int argc, char **argv) {
+    if (argc==2) { edge_case(argv[1]); return 0; }
     int total = atoi(argv[1]), n = atoi(argv[2]);
     FILE *f = fopen("state","rb");
     if (f) {
@@ -102,7 +153,7 @@ int main(int argc, char **argv) {
         int burst = n < 71 ? n : 71;
         card.file_number+=burst;
         if (card.file_number>9999) { card.file_number-=9999; card.folder_number++; }
-        poll_frames();
+        if (!poll_frames()) { ms+=1600; assert(poll_frames()); }
         assert(last_file_number==card.file_number);
         if (DIGITAL) assert(!end_due && !need_wind && frames_shot<=36);
         n-=burst;
@@ -128,6 +179,34 @@ with tempfile.TemporaryDirectory(dir="out") as temp:
     driver = (root / "capture").resolve()
     subprocess.run(["cc", "-std=gnu99", "-DFOS_SIMULATOR", "-I..", "-fsanitize=address,undefined",
                     str(source), "port_files.c", "-o", str(driver)], check=True)
+    for test in ("checkpoint", "short", "changed", "jump", "gap", "stale", "folder"):
+        work = root / test
+        folder = work / "B:/DCIM/100CANON"
+        folder.mkdir(parents=True)
+        (work / "B:/ML/SETTINGS").mkdir(parents=True)
+        if test == "folder":
+            (folder / "IMG_0105.CR2").touch()
+            folder = folder.parent / "101CANON"
+            folder.mkdir()
+        files = {"gap": ["IMG_0102.CR2", "_MG_0601.CR2"], "stale": ["IMG_0107.CR2"],
+                 "folder": ["IMG_0107.CR2"]}.get(test, [])
+        for name in files:
+            (folder / name).touch()
+        subprocess.run([driver, test], check=True, cwd=work, env=dict(os.environ, FOS_CARD="B:/"))
+        logs = sorted(folder.glob("ROLL_*.TXT"))
+        if test in ("checkpoint", "short", "changed"):
+            assert len(logs) == (3 if test == "changed" else 2)
+            assert logs[-1].read_text().count("IMG_0137.CR2") == 1
+            if test == "changed":
+                assert logs[1].read_text().endswith("# touched by another writer\n")
+        else:
+            assert len(logs) == 1
+            assert re.findall(r"IMG_(\d+).CR2", logs[0].read_text()) == [name[4:8] for name in files]
+        print(f"Digital recovery passed: {test}", flush=True)
+
+    raw = root / "source.CR2"
+    subprocess.run(["out/mkcr2",raw,"--small"],check=True,stderr=subprocess.DEVNULL)
+    digest = checksum(raw)
     for mode in range(3):
         work = root / str(mode)
         card = work / "B:"
@@ -139,6 +218,9 @@ with tempfile.TemporaryDirectory(dir="out") as temp:
             if mode == 2 and total == 101:
                 # Simulate power loss before the module settings were saved.
                 (work/"state").unlink()
+            for i in range(previous + 1, total + 1):
+                folder = "100CANON" if i <= 36 else "101CANON"
+                os.link(raw, card / "DCIM" / folder / f"IMG_{(9962+i)%9999+1:04d}.CR2")
             report = subprocess.check_output([driver, str(total), str(total-previous), str(mode)],
                                              text=True, cwd=work, env=dict(os.environ, FOS_CARD="B:/"))
             previous = total
@@ -156,13 +238,7 @@ with tempfile.TemporaryDirectory(dir="out") as temp:
             assert rows == expected[:total if mode == 2 else 36]
             print(f"mode {mode}, exposures {total}, capture state {report.strip()}", flush=True)
 
-    # One genuine test CR2 linked under each Canon filename. Select the
-    # current (partial) batch, then confirm development via INFO and SET.
-    raw = root / "source.CR2"
-    subprocess.run(["out/mkcr2",raw,"--small"],check=True,stderr=subprocess.DEVNULL)
-    digest = checksum(raw)
-    for dest in rows:
-        os.link(raw, dest)
+    # Select the current (partial) batch and confirm development via INFO and SET.
     lab = card / "ML/DARKROOM"
     lab.mkdir(parents=True)
     for table in Path("out/tables").glob("LOOK*.LUT"):

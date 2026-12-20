@@ -226,6 +226,21 @@ static void update_log_path()
              roll_number);
 }
 
+static int append_to_log(const char *path, const char *text)
+{
+    FILE *f = FIO_CreateFileOrAppend(path);
+    if (!f)
+    {
+        NotifyBox(3000, "filmroll: can't write %s", path);
+        return 0;
+    }
+    int len = strlen(text);
+    int written = FIO_WriteFile(f, text, len);
+    FIO_CloseFile(f);
+    if (written != len) NotifyBox(3000, "filmroll: short write to %s", path);
+    return written == len;
+}
+
 static int log_append(const char *text)
 {
     /* At start-up, filmroll_init runs before the settings are loaded (it logs
@@ -233,17 +248,7 @@ static int log_append(const char *text)
      * restart before any film OS page was opened had nowhere to go (#17). */
     if (!log_path[0] && roll_loaded)
         update_log_path();
-    FILE *f = FIO_CreateFileOrAppend(log_path);
-    if (!f)
-    {
-        NotifyBox(3000, "filmroll: can't write %s", log_path);
-        return 0;
-    }
-    int len = strlen(text);
-    int written = FIO_WriteFile(f, text, len);
-    FIO_CloseFile(f);
-    if (written != len) NotifyBox(3000, "filmroll: short write to %s", log_path);
-    return written == len;
+    return append_to_log(log_path, text);
 }
 
 static void format_now(char *buf, int size)
@@ -255,15 +260,20 @@ static void format_now(char *buf, int size)
              now.tm_hour, now.tm_min, now.tm_sec);
 }
 
-static int write_header(const char *note)
+static void format_header(char *header, int size, const char *note)
 {
     char when[32];
-    char header[320];
     format_now(when, sizeof(when));
-    snprintf(header, sizeof(header),
+    snprintf(header, size,
              "# ML film mode roll log (filmroll module)%s\n"
              "roll = %03d\nfilm = %s\nexposures = %d\nloaded = %s\n%s\n",
              note, roll_number, fos_films[COERCE(roll_film, 0, fos_nfilms - 1)].key, roll_exposures, when, DIGITAL ? "mode = Digital\n" : "");
+}
+
+static int write_header(const char *note)
+{
+    char header[320];
+    format_header(header, sizeof(header), note);
     return log_append(header);
 }
 
@@ -559,14 +569,20 @@ static void batch_path(char *path, int size, unsigned slot)
     snprintf(path, size, "%sML/SETTINGS/DIGITAL%d.BIN", fos_port_card(), (int)(slot & 1));
 }
 
-static int save_batch(int loaded, int file)
+/* Reserve the inactive slot before creating a new roll header. Losing
+ * that slot leaves the previously committed checkpoint untouched. */
+static void *open_checkpoint()
+{
+    char path[64];
+    batch_path(path, sizeof(path), generation + 1);
+    return fos_port_open(path, 1);
+}
+
+static int commit_batch(void *out, int loaded, int file)
 {
     struct batch_state s = { 0x44494731, generation + 1, film_mode, loaded,
                              roll_number, roll_folder, roll_film, roll_exposures, file, 0 };
     s.check = batch_check(&s);
-    char path[64];
-    batch_path(path, sizeof(path), s.generation);
-    void *out = fos_port_open(path, 1);
     int ok = out && fos_port_write(out, &s, sizeof(s)) == sizeof(s);
     if (out) fos_port_close(out);
     if (ok) generation = s.generation;
@@ -574,6 +590,34 @@ static int save_batch(int loaded, int file)
     return ok;
 }
 
+static int save_batch(int loaded, int file)
+{
+    return commit_batch(open_checkpoint(), loaded, file);
+}
+
+/* A short write after the header reached DCIM can be retried only if
+ * that exact, still empty log belongs to this same transition. */
+static struct
+{
+    int number, folder, file, film;
+    uint32_t generation;
+    char header[320];
+} pending_batch;
+
+static int reuse_header(int film, int file)
+{
+    if (!DIGITAL || pending_batch.number != roll_number ||
+        pending_batch.generation != generation || pending_batch.folder != roll_folder ||
+        pending_batch.film != film || pending_batch.file != file) return 0;
+    char copy[sizeof(pending_batch.header)];
+    void *in = fos_port_open(log_path, 0);
+    if (!in) return 0;
+    int n = fos_port_read(in, copy, sizeof(copy));
+    fos_port_close(in);
+    return n == (int) strlen(pending_batch.header) && !memcmp(copy, pending_batch.header, n);
+}
+
+static int verify_cursor;
 static void restore_batch()
 {
     struct batch_state best = { 0 };
@@ -603,6 +647,7 @@ static void restore_batch()
     {
         update_log_path();
         read_back_log(1);
+        verify_cursor = DIGITAL && get_shooting_card()->file_number != last_file_number;
         if (!loaded_at[0] || roll_film < 0 || roll_film >= fos_nfilms)
         {
             roll_loaded = 0;
@@ -619,6 +664,7 @@ static int load_roll(int film, int exposures, int folder, int file_number)
     int old_number = roll_number, old_folder = roll_folder;
     int old_film = roll_film, old_exp = roll_exposures;
 #if FOS_DIGITAL_CAMERA
+    int reuse = 0;
     if (!index_card())
     {
         NotifyBox(3000, "Cannot read DCIM. Check card.");
@@ -637,6 +683,10 @@ static int load_roll(int film, int exposures, int folder, int file_number)
         if (fos_roll_used(&occupied, roll_number)) continue;
 #endif
         update_log_path();
+#if FOS_DIGITAL_CAMERA
+        reuse = reuse_header(film, file_number);
+        if (reuse) break;
+#endif
         if (!is_file(log_path))
         {
             if (log_path[1] == ':')
@@ -653,10 +703,33 @@ static int load_roll(int film, int exposures, int folder, int file_number)
     }
     roll_film = COERCE(film, 0, fos_nfilms - 1);
     roll_exposures = DIGITAL ? FOS_BATCH_FRAMES : exposures;
-    int ok = tries < 999 && write_header("");
+    int ok = tries < 999;
 #if FOS_DIGITAL_CAMERA
-    if (ok && DIGITAL) ok = save_batch(1, file_number);
+    if (ok && DIGITAL)
+    {
+        void *out = open_checkpoint();
+        ok = out != 0;
+        if (ok && !reuse)
+        {
+            pending_batch.number = 0;
+            format_header(pending_batch.header, sizeof(pending_batch.header), "");
+            ok = log_append(pending_batch.header);
+            if (ok)
+            {
+                pending_batch.number = roll_number;
+                pending_batch.folder = folder;
+                pending_batch.file = file_number;
+                pending_batch.film = roll_film;
+                pending_batch.generation = generation;
+            }
+        }
+        if (ok) ok = commit_batch(out, 1, file_number);
+        else if (out) fos_port_close(out);
+        if (ok) pending_batch.number = 0;
+    }
+    else
 #endif
+    if (ok) ok = write_header("");
     if (!ok)
     {
         roll_number = old_number;
@@ -687,13 +760,19 @@ static int load_roll(int film, int exposures, int folder, int file_number)
     return 1;
 }
 
+static void note_rewind(const char *path, int shot, int exposures)
+{
+    char when[32], line[80];
+    format_now(when, sizeof(when));
+    snprintf(line, sizeof(line), "\n# rewound %s after %d of %d frames\n", when, shot, exposures);
+    append_to_log(path, line);
+}
+
 static void rewind_roll()
 {
     if (!roll_loaded) return;
-    char when[32], line[80];
-    format_now(when, sizeof(when));
-    snprintf(line, sizeof(line), "\n# rewound %s after %d of %d frames\n", when, frames_shot, roll_exposures);
-    log_append(line);
+    if (!log_path[0]) update_log_path();
+    note_rewind(log_path, frames_shot, roll_exposures);
     roll_loaded = 0;
     need_wind = 0;
     hud_dirty = 1;
@@ -761,46 +840,122 @@ static int record_frame(int file_number, int folder)
     return 1;
 }
 
-/* log every new file number since the last poll */
-static void poll_frames()
+/* Only a discontinuity pays for a directory scan. Give Canon time to
+ * finish a burst before treating a number without a file as a gap. */
+#if FOS_DIGITAL_CAMERA
+struct file_range { uint8_t *bits; int first, last; };
+
+static int note_capture(void *ctx, const char *name, int dir)
 {
-    if (!roll_loaded)
-        return;
+    struct file_range *range = ctx;
+    if (dir || strlen(name) != 12 || (strcmp(name + 8, ".CR2") && strcmp(name + 8, ".JPG"))) return 1;
+    for (int i = 4; i < 8; i++) if (name[i] < '0' || name[i] > '9') return 1;
+    const char *prefix = get_file_prefix();
+    if (strncmp(name, prefix, 4) && !(name[0] == '_' && !strncmp(name + 1, prefix + 1, 3)) &&
+        strncmp(name, "IMG_", 4) && strncmp(name, "_MG_", 4)) return 1;
+    int file = atoi(name + 4);
+    if (file >= range->first && file <= range->last) range->bits[file / 8] |= 1u << (file % 8);
+    return 1;
+}
+
+static int index_captures(uint8_t *bits, int folder, int first, int last)
+{
+    if (first > last) return 1;
+    struct file_range range = { bits, first, last };
+    char path[64];
+    snprintf(path, sizeof(path), "%sDCIM/%03d%s", fos_port_card(), folder, get_dcim_dir_suffix());
+    return fos_port_list(path, note_capture, &range) >= 0;
+}
+#endif
+
+static volatile int log_error;
+static uint32_t retry_at;
+
+static int logging_failed()
+{
+    log_error = 1;
+    retry_at = (uint32_t) get_ms_clock() + 3000u;
+    NotifyBox(3000, "Logging paused. Home: retry.");
+    return 0;
+}
+
+/* log every new file number since the last poll */
+static int poll_frames()
+{
+    if (!roll_loaded) return 1;
+    uint32_t clock_ms = get_ms_clock();
+    if (log_error && (int32_t)(clock_ms - retry_at) < 0) return 0;
 
     int now = get_shooting_card()->file_number;
-    if (now == last_file_number)
-        return;
-
     int prev = last_file_number;
-
-    int count = now - prev;
-    if (count < 0)
-        count += 9999;                  /* IMG_9999 -> IMG_0001 */
     int folder = get_shooting_card()->folder_number;
+    if (now == prev) return !log_error;
+    if (now < 0 || now > 9999 || folder < 1) return 0;
+    int count = now - prev;
+    if (count < 0) count += 9999;
     int reset = now < prev && (folder != roll_folder + 1 || count > 9999 / 2);
     if (prev < 0 || (DIGITAL ? reset : count > 50))
     {
         last_file_number = now;
-        return;
+        log_error = 0;
+        return 1;
     }
 
-    /* Canon started a new folder; start a log there too so each folder
-     * develops on its own (frame numbers keep counting). It does that when
-     * the file number goes past 9999, so the files up to IMG_9999 of this
-     * batch are still in the old folder, and go in its log (#17). */
-    int first_new = folder == roll_folder ? count + 1   /* none */
-                  : now < prev ? 9999 - prev + 1        /* the first after IMG_9999 */
-                  : 1;
-
-    last_shot_ms = get_ms_clock();
-    dbg("frames: file %d -> %d, logging %d", prev, now, count);
+    int first_new = folder == roll_folder ? count + 1
+                  : now < prev ? 9999 - prev + 1 : 1;
     int old_folder = roll_folder;
+    int ok = 1;
+#if FOS_DIGITAL_CAMERA
+    uint8_t *present = 0;
+    int gaps = 0;
+    if (DIGITAL && (verify_cursor || count > 50 || (folder != old_folder && now > prev)))
+    {
+        static uint32_t since;
+        static int target = -1, target_folder;
+        verify_cursor = 1;
+        if (target != now || target_folder != folder)
+        {
+            target = now;
+            target_folder = folder;
+            since = clock_ms;
+        }
+        if (clock_ms - since < 1500u || !job_state_ready_to_take_pic()) return 0;
+        present = fos_port_alloc(1250); /* one bit per possible Canon file number */
+        if (!present) return logging_failed();
+        memset(present, 0, 1250);
+        if ((now < prev && !index_captures(present, old_folder, prev + 1, 9999)) ||
+            !index_captures(present, folder, now < prev ? 1 : prev + 1, now))
+        {
+            fos_port_free(present);
+            return logging_failed();
+        }
+        target = -1;
+    }
+#endif
+    last_shot_ms = get_ms_clock();
+    dbg("frames: file %d -> %d, checking %d", prev, now, count);
     for (int i = 1; i <= count; i++)
     {
         int file = (prev + i - 1) % 9999 + 1;
-        if (!record_frame(file, i < first_new ? old_folder : folder)) break;
+#if FOS_DIGITAL_CAMERA
+        if (present && !(present[file / 8] & (1u << (file % 8)))) { gaps++; continue; }
+#endif
+        if (!record_frame(file, i < first_new ? old_folder : folder)) { ok = 0; break; }
         last_file_number = file;
     }
+#if FOS_DIGITAL_CAMERA
+    if (present) fos_port_free(present);
+    if (ok) verify_cursor = 0;
+    if (gaps)
+    {
+        dbg("frames: skipped %d missing files", gaps);
+        NotifyBox(6000, "Counter gap: %d missing. Check card.", gaps);
+    }
+#endif
+    if (!ok) return logging_failed();
+    last_file_number = now;
+    log_error = 0;
+    return 1;
 }
 
 /* ---------------------------------------------------------------- the film OS host */
@@ -1349,6 +1504,11 @@ int fos_port_write(void *f, const void *buf, int size)
     return FIO_WriteFile(f, buf, size);
 }
 
+int fos_port_size(const char *path)
+{
+    return (int) FIO_GetFileSize_direct(path);
+}
+
 int fos_port_seek(void *f, int offset)
 {
     return FIO_SeekSkipFile(f, offset, SEEK_SET) == offset ? 0 : -1;
@@ -1568,6 +1728,7 @@ int fos_port_get(int s)
 {
     int *v = setting_var(s);
     if (s == FS_PLATE_FONT && FOS_LV_ONLY) return -1;
+    if (s == FS_LOG_ERROR) return log_error;
     if (s == FS_MODE) return COERCE(film_mode, FOS_BASIC, FOS_MODE_COUNT - 1);
     if (s == FS_FSTOP) return current_fstop();
     if (s == FS_SCR_FLIP && !CAN_FLIP) return -1;
@@ -1587,7 +1748,11 @@ void fos_port_set(int s, int value)
         if (value < FOS_BASIC || value >= FOS_MODE_COUNT) return;
         take_semaphore(capture_lock, 0);
         int old_mode = film_mode;
-        poll_frames();
+        if (!poll_frames())
+        {
+            give_semaphore(capture_lock);
+            return;
+        }
         film_mode = value;
         if (roll_loaded && (DIGITAL || old_mode == FOS_DIGITAL) &&
             !load_roll(roll_film, fos_exposure_choices[COERCE(exp_sel, 0, FOS_NEXP - 1)],
@@ -1660,24 +1825,43 @@ static void screen_dim_recover()
     else FIO_RemoveFile(DIM_FILE);
 }
 
-void fos_port_action(int action, int a, int b)
+int fos_port_action(int action, int a, int b)
 {
+    int ok = 1;
     switch (action)
     {
         case FA_LOAD:
+        {
             take_semaphore(capture_lock, 0);
-            poll_frames();
-            if (ROLL_IN_PROGRESS && !DIGITAL) rewind_roll();
-            if (load_roll(a, fos_exposure_choices[COERCE(b, 0, FOS_NEXP - 1)],
-                          get_shooting_card()->folder_number, get_shooting_card()->file_number))
+            ok = poll_frames();
+            /* Finish the old roll only once its replacement has a log. */
+            char previous[sizeof(log_path)] = "";
+            int shot = frames_shot, exp = roll_exposures;
+            if (ok && ROLL_IN_PROGRESS && !DIGITAL)
+            {
+                if (!log_path[0]) update_log_path();
+                memcpy(previous, log_path, sizeof(previous));
+            }
+            if (ok) ok = load_roll(a, fos_exposure_choices[COERCE(b, 0, FOS_NEXP - 1)],
+                                   get_shooting_card()->folder_number, get_shooting_card()->file_number);
+            if (ok)
+            {
+                if (previous[0]) note_rewind(previous, shot, exp);
                 ui_after |= AFTER_APPLY;
+            }
             give_semaphore(capture_lock);
             break;
+        }
         case FA_NEXT_BATCH:
             take_semaphore(capture_lock, 0);
-            poll_frames();
-            if (DIGITAL && roll_loaded && roll_number == a && frames_shot)
+            if (poll_frames() && DIGITAL && roll_loaded && roll_number == a && frames_shot)
                 load_roll(roll_film, FOS_BATCH_FRAMES, get_shooting_card()->folder_number, last_file_number);
+            give_semaphore(capture_lock);
+            break;
+        case FA_RETRY_LOG:
+            take_semaphore(capture_lock, 0);
+            retry_at = get_ms_clock();
+            poll_frames();
             give_semaphore(capture_lock);
             break;
         case FA_REWIND:
@@ -1702,6 +1886,7 @@ void fos_port_action(int action, int a, int b)
             ui_after |= AFTER_CANON_MENU;
             break;
     }
+    return ok;
 }
 
 void fos_port_clock(char *buf, int size)

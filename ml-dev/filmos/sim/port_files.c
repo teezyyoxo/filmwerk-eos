@@ -15,6 +15,10 @@ static int long_name(const char *name, int len)
 
 void *fos_port_open(const char *path, int write)
 {
+#ifdef FOS_SIMULATOR
+    if (getenv("FOS_TRACE_OPEN")) fprintf(stderr, "%s: %s\n", write ? "write" : "read", path);
+    if (write && getenv("FOS_FAIL_JPEG") && strstr(path, ".JPG")) return 0;
+#endif
     /* FOS_LONG_DIRS_EMPTY: a card where a long-named folder is made, but no
      * file can be written into it (a 550D's exFAT card, #65) */
     const char *base = strrchr(path, '/'), *dir = base;
@@ -25,6 +29,11 @@ void *fos_port_open(const char *path, int write)
 int  fos_port_read(void *f, void *buf, int size) { return (int) fread(buf, 1, size, f); }
 int  fos_port_write(void *f, const void *buf, int size) { return (int) fwrite(buf, 1, size, f); }
 int  fos_port_seek(void *f, int offset) { return fseek(f, offset, SEEK_SET); }
+int  fos_port_size(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) || st.st_size > 0x7fffffff ? -1 : (int) st.st_size;
+}
 void fos_port_close(void *f) { if (f) fclose(f); }
 
 const char *fos_port_model() { return "Canon EOS M"; }
@@ -38,6 +47,9 @@ const char *fos_port_card()
 int fos_port_list(const char *dir, int (*fn)(void *ctx, const char *name, int is_dir), void *ctx)
 {
     DIR *d = opendir(dir);
+#ifdef FOS_SIMULATOR
+    if (getenv("FOS_TRACE_LIST")) fprintf(stderr, "list: %s\n", dir);
+#endif
     if (!d) return -1;
     struct dirent *e;
     int n = 0;

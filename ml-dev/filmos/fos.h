@@ -141,6 +141,7 @@ enum
                            the HUD, #67); the port answers -1 where that is always so: not shown */
     FS_LIGHT, FS_THEME, FS_PLATE_FONT, FS_PLATE_INK, FS_PLATE_BATT, FS_PLATE_METER, FS_PLATE_STRIP, FS_PLATE_HINTS,
     FS_LV_LIGHT, FS_PLATE_LIGHT, FS_LV_FONT, FS_LV_THEME, FS_PLATE_THEME,
+    FS_LOG_ERROR,       /* read only: capture needs a retry */
     FS_COUNT
 };
 #define FOS_SCR_STEPS 6
@@ -164,6 +165,7 @@ enum
     FA_BUSY,            /* a = 1: long work (developing) begins, keep the camera awake; 0: done */
     FA_DIM,             /* a = 1: the screen's backlight to its lowest while the camera works by itself; 0: back */
     FA_NEXT_BATCH,      /* start another Digital batch with the same stock */
+    FA_RETRY_LOG,
 };
 
 /* the films loaded last (FS_RECENT), newest first */
@@ -205,6 +207,7 @@ void *fos_port_open(const char *path, int write);
 int  fos_port_read(void *f, void *buf, int size);          /* bytes read */
 int  fos_port_write(void *f, const void *buf, int size);   /* bytes written */
 int  fos_port_seek(void *f, int offset);                   /* from the start; < 0 on failure */
+int  fos_port_size(const char *path);                      /* bytes, < 0 on failure */
 void fos_port_close(void *f);
 const char *fos_port_card();                                /* the card's root, ending in '/' */
 /* every entry of a directory, until fn returns 0; < 0 if it can't be read */
@@ -217,7 +220,7 @@ int  fos_port_remove(const char *path);
 void fos_port_roll(struct fos_roll *r);
 int  fos_port_get(int setting);
 void fos_port_set(int setting, int value);
-void fos_port_action(int action, int a, int b);
+int  fos_port_action(int action, int a, int b); /* FA_LOAD returns 0 if the log couldn't be committed */
 void fos_port_clock(char *buf, int size);   /* "14:32" */
 int  fos_port_lens_manual();
 const char *fos_port_lens_name();

@@ -204,11 +204,12 @@ void fos_port_set(int s, int v)
     if (s == FS_SCR_STD || s == FS_SCR_SAT || s == FS_SCR_WARM || s == FS_SCR_BRIGHT) fos_port_palette();
 }
 
-void fos_port_action(int a, int x, int y)
+int fos_port_action(int a, int x, int y)
 {
     fprintf(stderr, "[%6d ms] action %d (%d, %d)\n", now_ms, a, x, y);
     if (a == FA_LOAD)
     {
+        if (getenv("FOS_FAIL_LOAD")) return 0;
         roll.loaded = 1; roll.number++; roll.film = x; roll.exposures = ui_digital() ? FOS_BATCH_FRAMES : fos_exposure_choices[y];
         roll.shot = 0; roll.nrecent = 0;
         strcpy(roll.loaded_at, "2026-10-22 09:41");
@@ -222,6 +223,7 @@ void fos_port_action(int a, int x, int y)
     if (a == FA_REWIND) roll.loaded = 0;
     if (a == FA_BUSY) fprintf(stderr, "[%6d ms] %s\n", now_ms, x ? "busy: developing" : "busy: done");
     if (a == FA_DIM) fprintf(stderr, "[%6d ms] screen %s\n", now_ms, x ? "dimmed" : "bright again");
+    return 1;
 }
 
 void fos_port_clock(char *buf, int size) { snprintf(buf, size, "09:41"); }
@@ -329,6 +331,9 @@ int main(int argc, char **argv)
     sim_films();
     fos_port_palette();
     fos_ui_run(open);
+    if (getenv("FOS_FAIL_LOAD"))
+        fprintf(stderr, "after failed load: roll %d stock %d selected %d recent %d\n",
+                roll.number, roll.film, settings[FS_FILM], settings[FS_RECENT]);
     if (getenv("FOS_REPORT_APPEARANCE"))
         fprintf(stderr, "themes %d %d %d, light %d %d %d, fonts %d %d, mode %d, shot %d\n",
                 settings[FS_THEME], settings[FS_LV_THEME], settings[FS_PLATE_THEME],

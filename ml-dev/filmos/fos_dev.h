@@ -118,6 +118,7 @@ void fos_zoom_close(struct fos_zoom *z);
 extern uint8_t fos_bmp_head[FOS_BMP_PIXELS];
 int  fos_print_load(const char *path, struct fos_print *p);     /* allocates p->px; 0 on failure */
 void fos_print_free(struct fos_print *p);
+int  fos_print_valid(const char *path, int frame);
 int  fos_print_thumb(const char *path, uint8_t *thumb);         /* FOS_THUMB_W x FOS_THUMB_H RGB */
 
 /* ---------------------------------------------------------------- developing */
@@ -183,6 +184,14 @@ int fos_dev_sheet(const char *sheet, int film, const char *const *prints, int fr
 struct fos_lab_roll
 {
     int number;
+    int key;                    /* card and number, for selection, paths and queues */
+    int nlogs;
+    char folders[2][9];         /* common case and a continuation after IMG_9999 */
+    uint8_t lower[2];           /* .txt instead of .TXT */
+    char jpeg_dir[64];          /* existing tagged output folder */
+    uint8_t ready[(FOS_MAX_FRAMES + 7) / 8];
+    int pending;                /* frames without a complete preview/JPEG pair */
+    int unsafe;                 /* uncertain ownership: never delete originals */
     int film;                   /* index into fos_films */
     char gone[16];              /* the film its log names, when that film is not on the shelf any more:
                                  * it is listed under that name and not developed as another film */
@@ -207,16 +216,19 @@ struct fos_lab_frame
     char fstop[6];
 };
 
-int  fos_lab_scan(struct fos_lab_roll *rolls, int max, int *page, int *pages);                 /* newest first; how many */
-int  fos_lab_frames(int roll, struct fos_lab_frame *frames, int max);   /* frame order; how many */
-void fos_lab_print_path(char *buf, int size, int roll, int frame);      /* frame 0: the contact sheet */
-void fos_lab_zoom_path(char *buf, int size, int roll, int frame);       /* the frame's zoom file, beside its print */
-int  fos_lab_prepare(int roll);                                         /* its print folder; 0 = ok */
+int  fos_lab_key(int number);   /* on the shooting card */
+const char *fos_lab_slot(int key);
+int  fos_lab_scan(struct fos_lab_roll *rolls, int max, int *page, int *pages, struct fos_lab_frame *scratch);
+int  fos_lab_frames(const struct fos_lab_roll *roll, struct fos_lab_frame *frames, int max);
+int  fos_lab_ready(const struct fos_lab_roll *roll, int frame);
+void fos_lab_print_path(char *buf, int size, int key, int frame);      /* frame 0: the contact sheet */
+void fos_lab_zoom_path(char *buf, int size, int key, int frame);       /* the frame's zoom file, beside its print */
+int  fos_lab_prepare(int key);                                         /* its print folder; 0 = ok */
 void fos_lab_cache_dir(char *buf, int size);                            /* where film tables are kept */
 /* the roll's folder of JPEGs in DCIM, made if need be: "Sep0906 Portra400"
  * (month, month number, day of its first frame; when: "2026-09-06 10:15")
  * or SEP0906 where the card takes no long names. 0 = ok */
-int  fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when);
+int  fos_lab_dcim_dir(char *buf, int size, const struct fos_lab_roll *r, const char *when);
 /* delete a roll that isn't in the camera: its prints (in the darkroom and
  * its folder in DCIM), and with whole also the frames its logs list and
  * the logs. frames: room for FOS_MAX_FRAMES to work in. Returns how many

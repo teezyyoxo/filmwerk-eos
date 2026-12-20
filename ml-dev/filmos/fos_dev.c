@@ -3322,6 +3322,7 @@ static int dev_step(struct fos_dev *d, int budget_ms)
                     char msg[200];
                     snprintf(msg, sizeof(msg), "dev: can't write %s", d->jpeg);
                     fos_port_log(msg);
+                    return fail(d, "can't write the JPEG");
                 }
                 d->stage = ST_QUANT;
                 break;
@@ -3342,6 +3343,7 @@ static int dev_step(struct fos_dev *d, int budget_ms)
                 if (d->row >= d->bh)
                 {
                     big_end(d);
+                    if (d->bfail) return fail(d, "can't write the JPEG");
                     d->stage = ST_WRITE;
                 }
                 break;

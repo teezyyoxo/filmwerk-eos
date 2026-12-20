@@ -4,6 +4,14 @@ The camera side, version by version. The files for each are in the
 [releases](https://github.com/HNGSeries/mfilm-canon-film-simulation/releases); Darkrooms has
 [its own](https://github.com/HNGSeries/Darkrooms-app/releases). [ภาษาไทย](CHANGELOG.th.md)
 
+## 0.3.1 (in development)
+
+- Digital capture retries a failed checkpoint without allocating a fresh batch on every poll. Home shows when logging is paused and offers a manual retry. A failed film change keeps the loaded stock and Recents intact.
+- After a restart with a stale counter, an unexpected folder change or a large jump, the 60D checks the card for actual captures and reports gaps.
+- The Darkroom keeps rolls on different cards separate, even when their numbers match. Whole-roll deletion checks the source logs again and protects originals found through a fallback search.
+- Developing a batch checks each preview and JPEG, retries incomplete frames and uses the same count for confirmation and progress. JPEG write errors are reported.
+- Marks survive page changes. Development stays on the confirmed page. PLAY and the wheel find prints across pages. The Darkroom reuses the log locations for the current page.
+
 ## 0.3.0 (60D test build)
 
 - The existing startup animation, menu status bar, rear shooting display and About screen show FilmwërkEOS. About credits M-Film by HNGSeries. The embedded Barlow font adds ë to its six text faces. Older card fonts and Magic Lantern module metadata use the ASCII spelling.

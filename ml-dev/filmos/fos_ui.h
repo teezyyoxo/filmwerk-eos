@@ -150,7 +150,7 @@ void develop_key(int key);
 int  develop_update(int dt);
 void develop_draw();
 
-/* prints: arg is a roll number (0: the newest developed); PRINTS_ALONE
+/* prints: arg is a catalog key (0: last viewed or newest developed); PRINTS_ALONE
  * or-ed in when opened by PLAY from the camera */
 #define PRINTS_ALONE 0x10000
 void prints_enter(int arg);

@@ -222,11 +222,12 @@ static void rewind_roll()
     web_event(EV_REWOUND, 0, 0);
 }
 
-void fos_port_action(int a, int x, int y)
+int fos_port_action(int a, int x, int y)
 {
     if (a == FA_LOAD) load_roll(x, fos_exposure_choices[y]);
     if (a == FA_REWIND) rewind_roll();
     if (a == FA_BUSY) web_event(EV_DEVELOPING, x, 0);
+    return 1;
 }
 
 void fos_port_clock(char *buf, int size) { web_clock(buf, size, 0); }

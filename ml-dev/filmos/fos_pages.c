@@ -104,6 +104,7 @@ enum { HA_LOAD, HA_ROLL, HA_END, HA_FILM, HA_DARK, HA_SETTINGS };
 static int home_rows[H_MAX], home_n;
 static int home_y[H_MAX + 1];       /* each row's top, and the last one's bottom */
 static int home_sel;
+static int home_log_error;
 static struct spring home_hl;
 static int home_t, home_spun;
 static int home_spin;               /* the canister's turn is due */
@@ -154,6 +155,7 @@ static void home_bake()
 
 void home_enter(int arg)
 {
+    home_log_error = fos_port_get(FS_LOG_ERROR);
     fos_port_roll(&ui_roll);
     home_layout(arg);
     home_hl.x = home_sel; home_hl.v = 0;
@@ -165,6 +167,13 @@ void home_enter(int arg)
 
 static void home_open(int action)
 {
+    if (action == HA_ROLL && home_log_error)
+    {
+        fos_port_action(FA_RETRY_LOG, 0, 0);
+        home_enter(0);
+        ui_toast(home_log_error ? "Still paused. Check the card." : "Logging resumed");
+        return;
+    }
     switch (action)
     {
         case HA_LOAD:
@@ -205,6 +214,7 @@ void home_key(int k)
 
 int home_update(int dt)
 {
+    if (home_log_error != fos_port_get(FS_LOG_ERROR)) home_enter(0);
     int moving = 0;
     home_t += dt;
     if (spring_step(&home_hl, home_sel, dt, 3.4f, 0.82f))
@@ -245,6 +255,12 @@ static void home_row(int i, int selected)
             break;
         case HA_ROLL:
             icon = ICON_ROLL;
+            if (home_log_error)
+            {
+                title = "Logging paused";
+                snprintf(sub, sizeof(sub), "Check card " T_DOT " SET to retry");
+                break;
+            }
             if (ui_digital())
             {
                 title = fos_films[ui_roll.film].name;

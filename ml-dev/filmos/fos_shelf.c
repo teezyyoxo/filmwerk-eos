@@ -347,9 +347,17 @@ static int roll_in_progress()
 
 static void start_loading()
 {
+    int loaded = fos_port_action(FA_LOAD, list[target], exp_sel);
+    fos_port_roll(&ui_roll);
+    asking = 0;
+    if (!loaded)
+    {
+        ui_toast("Film not loaded. Check the card and retry.");
+        ui_clobbered = 1;
+        return;
+    }
     loading = 1;
     load_t = 0;
-    asking = 0;
     bake();
     fos_port_set(FS_FILM, list[target]);
     if (!ui_digital()) fos_port_set(FS_EXP, exp_sel);
@@ -359,8 +367,6 @@ static void start_loading()
         if ((old & 0xFF) && (old & 0xFF) != (unsigned) list[target] + 1)
             now |= (old & 0xFF) << (8 * n++);
     fos_port_set(FS_RECENT, (int) now);
-    fos_port_action(FA_LOAD, list[target], exp_sel);
-    fos_port_roll(&ui_roll);
 }
 
 /* what the next frame changes: the whole screen while the sheet or the

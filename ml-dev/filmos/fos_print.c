@@ -19,6 +19,19 @@ static int is_print(const uint8_t *h)
         && !memcmp(h + FOS_BMP_META, "FOP2", 4);
 }
 
+/* Check the header and length without loading the image or thumbnail. */
+int fos_print_valid(const char *path, int frame)
+{
+    if (fos_port_size(path) != FOS_BMP_SIZE) return 0;
+    void *f = fos_port_open(path, 0);
+    if (!f) return 0;
+    uint8_t *h = fos_bmp_head;
+    int ok = fos_port_read(f, h, FOS_BMP_PIXELS) == FOS_BMP_PIXELS && is_print(h)
+          && u16le(h + FOS_BMP_META + 6) == frame;
+    fos_port_close(f);
+    return ok;
+}
+
 int fos_print_thumb(const char *path, uint8_t *thumb)
 {
     void *f = fos_port_open(path, 0);

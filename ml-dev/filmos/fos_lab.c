@@ -3,8 +3,8 @@
  * A roll is what its logs say: DCIM/xxxCANON/ROLL_nnn.TXT, written by the
  * camera frame by frame (a roll that ran into a new DCIM folder has a log
  * in each). Its prints are kept in ML/DARKROOM/Rnnn/, Fnn.BMP for frame nn
- * and SHEET.BMP for the contact sheet; a roll is developed when they are
- * all there. A roll out of the camera can be deleted here too: its prints,
+ * and SHEET.BMP for the contact sheet. Each frame also needs its JPEG
+ * in DCIM. A roll out of the camera can be deleted here too: its prints,
  * or with them the frames its logs list and the logs.
  */
 
@@ -15,66 +15,43 @@
 #include <stdlib.h>
 
 #define LOG_MAX (16 * 1024)
-#define MAX_ROLL_TRACK 64
-
-/* which card each roll is on: fos_port_card() or the literal other_card()
- * gives, so a pointer is kept, never a copy (the PC's card is a long path) */
-static const char *roll_cards[MAX_ROLL_TRACK];
-static int roll_card_numbers[MAX_ROLL_TRACK];
-static int nroll_cards = 0;
-
-static const char *roll_card(int roll)
-{
-    for (int i = 0; i < nroll_cards; i++)
-        if (roll_card_numbers[i] == roll && roll_cards[i])
-            return roll_cards[i];
-    return fos_port_card();
-}
-
-/* the camera's other card slot (CF A:/ <-> SD B:/), 0 on one-slot cameras */
+/* A key is local to the UI, never written to the card. Bit 0 distinguishes
+ * two independent rolls with the same three-digit number. Do not retain
+ * fos_port_card()'s mutable buffer as the owner of an existing roll. */
 static const char *other_card(const char *card)
 {
-    return card[0] == 'A' ? "B:/" : card[0] == 'B' ? "A:/" : 0;
+    return !strcmp(card, "A:/") ? "B:/" : !strcmp(card, "B:/") ? "A:/" : 0;
 }
 
-/* the card a path is on, 0 if neither */
-static const char *card_of(const char *path)
+static int roll_key(const char *card, int number)
 {
-    const char *cards[2] = { fos_port_card(), other_card(fos_port_card()) };
-    for (int c = 0; c < 2 && cards[c]; c++)
-        if (!strncmp(path, cards[c], strlen(cards[c]))) return cards[c];
-    return 0;
+    return 2 * number + (!strcmp(card, "B:/") ? 1 : 0);
 }
 
-static void set_roll_card(int roll, const char *card)
+int fos_lab_key(int number) { return roll_key(fos_port_card(), number); }
+
+static const char *roll_card(int key)
 {
-    if (!card || !*card) return;
-    for (int i = 0; i < nroll_cards; i++)
-    {
-        if (roll_card_numbers[i] == roll)
-        {
-            roll_cards[i] = card;
-            return;
-        }
-    }
-    if (nroll_cards < MAX_ROLL_TRACK)
-    {
-        roll_card_numbers[nroll_cards] = roll;
-        roll_cards[nroll_cards] = card;
-        nroll_cards++;
-    }
+    const char *root = fos_port_card();
+    return other_card(root) ? (key & 1 ? "B:/" : "A:/") : root;
 }
 
-void fos_lab_print_path(char *buf, int size, int roll, int frame)
+const char *fos_lab_slot(int key)
 {
-    const char *card = roll_card(roll);
+    return other_card(fos_port_card()) ? (key & 1 ? "B: " : "A: ") : "";
+}
+
+void fos_lab_print_path(char *buf, int size, int key, int frame)
+{
+    int roll = key / 2;
+    const char *card = roll_card(key);
     if (frame) snprintf(buf, size, "%sML/DARKROOM/R%03d/F%02d.BMP", card, roll, frame);
     else snprintf(buf, size, "%sML/DARKROOM/R%03d/SHEET.BMP", card, roll);
 }
 
-void fos_lab_zoom_path(char *buf, int size, int roll, int frame)
+void fos_lab_zoom_path(char *buf, int size, int key, int frame)
 {
-    snprintf(buf, size, "%sML/DARKROOM/R%03d/F%02d.ZOM", roll_card(roll), roll, frame);
+    snprintf(buf, size, "%sML/DARKROOM/R%03d/F%02d.ZOM", roll_card(key), key / 2, frame);
 }
 
 void fos_lab_cache_dir(char *buf, int size)
@@ -123,9 +100,10 @@ static int make_tagged(const char *dir, int roll, int film)
         return 0;
     }
     int n = snprintf(text, sizeof(text), "roll = %03d\nfilm = %s\n", roll, fos_films[film].key);
-    fos_port_write(f, text, n);
+    int ok = fos_port_write(f, text, n) == n;
     fos_port_close(f);
-    return 1;
+    if (!ok && !remove_logged(path)) remove_logged(dir);
+    return ok;
 }
 
 /* The day's names for the folder, in the order they are tried: k 0..8 are
@@ -156,9 +134,15 @@ static void day_dir(char *buf, int size, const char *card, int k, int m, int d, 
              short_name ? "" : film_name, suffix);
 }
 
-int fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
+int fos_lab_dcim_dir(char *buf, int size, const struct fos_lab_roll *r, const char *when)
 {
-    const char *card = roll_card(roll);
+    int roll = r->number, film = r->film;
+    const char *card = roll_card(r->key);
+    if (r->jpeg_dir[0] && tagged(r->jpeg_dir, roll))
+    {
+        snprintf(buf, size, "%s", r->jpeg_dir);
+        return 0;
+    }
     int m = when && strlen(when) >= 10 ? atoi(when + 5) : 0, d = m ? atoi(when + 8) : 0;
     if (m < 1 || m > 12 || d < 1 || d > 31) return -1;
     film = fos_clamp(film, 0, fos_nfilms - 1);
@@ -192,25 +176,13 @@ int fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
     return !dir_exists(extra) && make_tagged(extra, roll, film) ? 0 : -1;
 }
 
-int fos_lab_prepare(int roll)
+int fos_lab_prepare(int key)
 {
-    const char *card = roll_card(roll);
+    const char *card = roll_card(key);
     char path[64];
     snprintf(path, sizeof(path), "%sML/DARKROOM", card);
-    if (fos_port_mkdir(path))
-    {
-        /* Try alternate card */
-        const char *alt = other_card(card);
-        if (alt)
-        {
-            snprintf(path, sizeof(path), "%sML/DARKROOM", alt);
-            if (fos_port_mkdir(path)) return -1;
-            set_roll_card(roll, alt);
-            card = alt;
-        }
-        else return -1;
-    }
-    snprintf(path, sizeof(path), "%sML/DARKROOM/R%03d", card, roll);
+    if (fos_port_mkdir(path)) return -1;
+    snprintf(path, sizeof(path), "%sML/DARKROOM/R%03d", card, key / 2);
     return fos_port_mkdir(path);
 }
 
@@ -248,9 +220,11 @@ static int read_log(const char *path, const struct log_reader *r)
         fos_port_log(msg);
     }
     buf[n > 0 ? n : 0] = 0;
+    int digital = 0;
     for (char *line = buf; *line; )
     {
         char *next = strchr(line, '\n');
+        int terminated = next != 0;
         if (next) *next++ = 0;
         else next = line + strlen(line);
         char *cr = strchr(line, '\r');
@@ -264,6 +238,7 @@ static int read_log(const char *path, const struct log_reader *r)
             while (e > k && e[-1] == ' ') e--;
             *e = 0;
             while (*v == ' ') v++;
+            if (!strcmp(k, "mode") && !strcmp(v, "Digital")) digital = 1;
             if (r->header) r->header(r->ctx, k, v);
         }
         else if (line[0] >= '0' && line[0] <= '9')
@@ -278,7 +253,9 @@ static int read_log(const char *path, const struct log_reader *r)
                 while (*p && *p != ' ' && *p != '\t') p++;
                 if (*p) *p++ = 0;
             }
-            if (nt >= 2 && r->frame)
+            /* Digital may have an interrupted line followed by its retry.
+             * Match the camera's recovery rule. Older logs allow fewer fields. */
+            if (nt >= 2 && (!digital || (terminated && nt == 5)) && r->frame)
             {
                 char when[20] = "";
                 char hm[6];
@@ -295,10 +272,16 @@ static int read_log(const char *path, const struct log_reader *r)
 /* every ROLL_nnn.TXT on the card: fn(ctx, card, folder, file name, roll number) */
 struct each_log { void (*fn)(void *ctx, const char *card, const char *folder, const char *name, int number); void *ctx; const char *card; const char *folder; };
 
+static int digits(const char *p, int n)
+{
+    for (int i = 0; i < n; i++) if (p[i] < '0' || p[i] > '9') return 0;
+    return 1;
+}
+
 static int log_entry(void *ctx, const char *name, int is_dir)
 {
     struct each_log *e = ctx;
-    if (!is_dir && !strncmp(name, "ROLL_", 5) && strlen(name) == 12
+    if (!is_dir && !strncmp(name, "ROLL_", 5) && strlen(name) == 12 && digits(name + 5, 3) && atoi(name + 5) > 0
         && (!strcmp(name + 8, ".TXT") || !strcmp(name + 8, ".txt")))
         e->fn(e->ctx, e->card, e->folder, name, atoi(name + 5));
     return 1;
@@ -308,7 +291,7 @@ static int folder_entry(void *ctx, const char *name, int is_dir)
 {
     struct each_log *e = ctx;
     /* DCIM folders: three digits and five characters, "100CANON" */
-    if (!is_dir || strlen(name) != 8 || name[0] < '1' || name[0] > '9') return 1;
+    if (!is_dir || strlen(name) != 8 || !digits(name, 3) || name[0] < '1' || name[0] > '9') return 1;
     char dir[64];
     snprintf(dir, sizeof(dir), "%sDCIM/%s", e->card, name);
     struct each_log sub = *e;
@@ -359,6 +342,7 @@ static void scan_header(void *ctx, const char *k, const char *v)
 static void scan_frame(void *ctx, int no, const char *file, const char *when, const char *fstop)
 {
     struct fos_lab_roll *r = ((struct scan *) ctx)->cur;
+    if (no < 1 || no > FOS_MAX_FRAMES) { r->unsafe = 1; return; }
     if (no > r->shot) r->shot = no;
     if (strcmp(when, r->last) > 0) snprintf(r->last, sizeof(r->last), "%s", when);
 }
@@ -366,35 +350,60 @@ static void scan_frame(void *ctx, int no, const char *file, const char *when, co
 static void scan_log(void *ctx, const char *card, const char *folder, const char *name, int number)
 {
     struct scan *s = ctx;
-    if (number < s->smallest || number > s->largest) return;
-    set_roll_card(number, card);
+    int key = roll_key(card, number);
+    if (key < s->smallest || key > s->largest) return;
     struct fos_lab_roll *r = 0;
     for (int i = 0; i < s->n; i++)
-        if (s->rolls[i].number == number) r = &s->rolls[i];
+        if (s->rolls[i].key == key) r = &s->rolls[i];
     if (!r)
     {
         if (s->n >= s->max) return;
         r = &s->rolls[s->n++];
         memset(r, 0, sizeof(*r));
+        r->key = key;
         r->number = number;
         r->exposures = 36;
     }
     char path[64];
     snprintf(path, sizeof(path), "%sDCIM/%s/%s", card, folder, name);
+    if (r->nlogs < 2)
+    {
+        memcpy(r->folders[r->nlogs], folder, 9);
+        r->lower[r->nlogs] = name[9] == 't';
+    }
+    r->nlogs++;
     s->cur = r;
     struct log_reader rd = { scan_header, scan_frame, s };
-    if (!read_log(path, &rd)) r->digital = 1;  /* preserve originals of unknown type */
+    if (!read_log(path, &rd)) r->unsafe = 1;  /* preserve originals of unknown type */
+}
+
+/* The catalog and the queue share a frame bitmap. Initially a bit means
+ * that the preview is complete. verify_pairs also requires its own JPEG. */
+int fos_lab_ready(const struct fos_lab_roll *r, int frame)
+{
+    return frame >= 1 && frame <= FOS_MAX_FRAMES &&
+        (r->ready[(frame - 1) / 8] & (1u << ((frame - 1) % 8)));
 }
 
 static int print_entry(void *ctx, const char *name, int is_dir)
 {
     struct fos_lab_roll *r = ctx;
     if (is_dir) return 1;
-    if (!strcmp(name, "SHEET.BMP")) r->sheet = 1;
-    else if (name[0] == 'F' && strlen(name) == 7 && !strcmp(name + 3, ".BMP"))
+    int no = 0;
+    if (strcmp(name, "SHEET.BMP"))
     {
-        int no = atoi(name + 1);
-        if (no >= 1 && no <= r->shot) r->developed++;
+        if (name[0] != 'F' || strlen(name) != 7 || !digits(name + 1, 2) || strcmp(name + 3, ".BMP")) return 1;
+        no = atoi(name + 1);
+        if (no < 1 || no > r->shot) return 1;
+    }
+    char path[64];
+    fos_lab_print_path(path, sizeof(path), r->key, no);
+    if (!fos_print_valid(path, no)) return 1;
+    if (!no) r->sheet = 1;
+    else
+    {
+        r->ready[(no - 1) / 8] |= 1u << ((no - 1) % 8);
+        r->developed++;
     }
     return 1;
 }
@@ -412,7 +421,8 @@ static int jpeg_file(void *ctx, const char *name, int is_dir)
     struct jpeg_scan *s = ctx;
     int len = (int) strlen(name);
     if (is_dir) return 1;
-    if (len == 11 && !strncmp(name, "ROLL", 4) && !strcmp(name + 7, ".TXT")) s->roll = atoi(name + 4);
+    if (len == 11 && !strncmp(name, "ROLL", 4) && digits(name + 4, 3) && !strcmp(name + 7, ".TXT"))
+        s->roll = s->roll == -1 ? atoi(name + 4) : -2;  /* ambiguous tags */
     else if (len > 4 && !strcmp(name + len - 4, ".JPG")) s->count++;
     return 1;
 }
@@ -427,7 +437,12 @@ static int jpeg_folder(void *ctx, const char *name, int is_dir)
     s->count = 0;
     fos_port_list(dir, jpeg_file, s);
     for (int i = 0; i < s->n; i++)
-        if (s->rolls[i].number == s->roll) s->rolls[i].jpegs += s->count;
+    {
+        struct fos_lab_roll *r = &s->rolls[i];
+        if (s->roll != r->number || r->key != roll_key(s->card, s->roll)) continue;
+        r->jpegs += s->count;
+        if (strlen(dir) < sizeof(r->jpeg_dir)) strcpy(r->jpeg_dir, dir);
+    }
     struct found *f = s->found;
     if (f && s->roll == f->roll && f->n < 8 && strlen(dir) < sizeof(f->paths[0])) strcpy(f->paths[f->n++], dir);
     return 1;
@@ -435,53 +450,44 @@ static int jpeg_folder(void *ctx, const char *name, int is_dir)
 
 static void note_id(void *ctx, const char *card, const char *folder, const char *name, int number)
 {
-    if (number > 0 && number <= 999) fos_roll_mark(ctx, number);
+    fos_roll_mark(&((struct fos_roll_ids *) ctx)[roll_key(card, number) & 1], number);
 }
+
+static void verify_pairs(struct fos_lab_roll *r, struct fos_lab_frame *frames);
 
 /* Page by roll ID so a long-running Digital stock never needs a larger
  * frame or queue allocation. Within a page keep the usual date order. */
-int fos_lab_scan(struct fos_lab_roll *rolls, int max, int *page, int *pages)
+int fos_lab_scan(struct fos_lab_roll *rolls, int max, int *page, int *pages, struct fos_lab_frame *scratch)
 {
-    struct scan s = { rolls, 0, max, 1, 999, 0 };
-    struct fos_roll_ids ids = { { 0 } };
-    each_log(note_id, &ids);
+    struct scan s = { rolls, 0, max, 2, 1999, 0 };
+    struct fos_roll_ids ids[2] = { 0 };
+    each_log(note_id, ids);
     int count = 0;
-    for (int n = 999; n > 0; n--) if (fos_roll_used(&ids, n)) count++;
+    for (int n = 1999; n >= 2; n--) if (fos_roll_used(&ids[n & 1], n / 2)) count++;
     *pages = count ? (count + max - 1) / max : 1;
     *page = fos_clamp(*page, 0, *pages - 1);
     if (*pages > 1)
     {
         int rank = 0;
-        for (int n = 999; n > 0; n--)
-            if (fos_roll_used(&ids, n))
+        for (int n = 1999; n >= 2; n--)
+            if (fos_roll_used(&ids[n & 1], n / 2))
             {
                 if (rank == *page * max) s.largest = n;
                 if (++rank == (*page + 1) * max) { s.smallest = n; break; }
             }
     }
-    nroll_cards = 0;
     each_log(scan_log, &s);
     struct fos_roll cam;
     fos_port_roll(&cam);
     for (int i = 0; i < s.n; i++)
     {
         struct fos_lab_roll *r = &rolls[i];
-        const char *card = roll_card(r->number);
+        const char *card = roll_card(r->key);
         char dir[64];
         snprintf(dir, sizeof(dir), "%sML/DARKROOM/R%03d", card, r->number);
         fos_port_list(dir, print_entry, r);
 
-        /* Check alternate card if no prints were found on roll_card */
-        if (!r->developed && !r->sheet)
-        {
-            const char *alt = other_card(card);
-            if (alt)
-            {
-                snprintf(dir, sizeof(dir), "%sML/DARKROOM/R%03d", alt, r->number);
-                fos_port_list(dir, print_entry, r);
-            }
-        }
-        r->in_camera = cam.loaded && cam.number == r->number;
+        r->in_camera = cam.loaded && fos_lab_key(cam.number) == r->key;
     }
     const char *primary = fos_port_card();
     char dcim[64];
@@ -497,13 +503,15 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max, int *page, int *pages)
         fos_port_list(dcim, jpeg_folder, &js);
     }
 
+    for (int i = 0; i < s.n; i++) verify_pairs(&rolls[i], scratch);
+
     /* newest first */
     for (int i = 1; i < s.n; i++)
         for (int j = i; j > 0; j--)
         {
             struct fos_lab_roll *a = &rolls[j - 1], *b = &rolls[j];
             int c = strcmp(a->loaded, b->loaded);
-            if (c > 0 || (c == 0 && a->number > b->number)) break;
+            if (c > 0 || (c == 0 && a->key > b->key)) break;
             struct fos_lab_roll t = *a; *a = *b; *b = t;
         }
     return s.n;
@@ -511,13 +519,36 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max, int *page, int *pages)
 
 /* ---------------------------------------------------------------- one roll's frames */
 
-struct frames { struct fos_lab_frame *frames; int max, roll; const char *card; const char *folder; };
+struct frames
+{
+    struct fos_lab_frame *frames;
+    const struct fos_lab_roll *roll;
+    int max, invalid, count;
+    const char *card, *folder;
+    struct found *logs;           /* deletion rechecks ownership from disk */
+};
+
+static void frames_header(void *ctx, const char *k, const char *v)
+{
+    struct frames *s = ctx;
+    if (!s->logs) return;
+    if ((!strcmp(k, "roll") && atoi(v) != s->roll->number) ||
+        (!strcmp(k, "mode") && !strcmp(v, "Digital")) ||
+        (!strcmp(k, "film") && film_index(v) != (s->roll->gone[0] ? -1 : s->roll->film)))
+        s->invalid = 1;
+}
 
 static void frames_frame(void *ctx, int no, const char *file, const char *when, const char *fstop)
 {
     struct frames *s = ctx;
-    if (no < 1 || no > s->max) return;
+    if (no < 1 || no > s->max || strlen(file) != 12 || !digits(file + 4, 4) ||
+        strcmp(file + 8, ".CR2") || strchr(file, '/') || strchr(file, '\\') || strchr(file, ':'))
+    {
+        s->invalid = 1;
+        return;
+    }
     struct fos_lab_frame *f = &s->frames[no - 1];
+    if (f->no && (s->logs || !s->roll->digital)) s->invalid = 1;
     f->no = no;
     snprintf(f->cr2, sizeof(f->cr2), "%sDCIM/%s/%s", s->card, s->folder, file);
     snprintf(f->when, sizeof(f->when), "%s", when);
@@ -527,14 +558,19 @@ static void frames_frame(void *ctx, int no, const char *file, const char *when, 
 static void frames_log(void *ctx, const char *card, const char *folder, const char *name, int number)
 {
     struct frames *s = ctx;
-    if (number != s->roll) return;
-    set_roll_card(number, card);
+    if (roll_key(card, number) != s->roll->key) return;
+    s->count++;
     char path[64];
     snprintf(path, sizeof(path), "%sDCIM/%s/%s", card, folder, name);
     s->card = card;
     s->folder = folder;
-    struct log_reader rd = { 0, frames_frame, s };
-    read_log(path, &rd);
+    struct log_reader rd = { frames_header, frames_frame, s };
+    if (!read_log(path, &rd)) s->invalid = 1;
+    if (s->logs)
+    {
+        if (s->logs->n >= 8) s->invalid = 1;
+        else strcpy(s->logs->paths[s->logs->n++], path);
+    }
 }
 
 /* open a frame's file (path: ...DCIM/100CANON/IMG_0012.CR2), by Canon's
@@ -640,24 +676,95 @@ static void *open_frame_file(char *path)
     return 0;
 }
 
-int fos_lab_frames(int roll, struct fos_lab_frame *frames, int max)
+/* For the usual one or two folders read the logs directly from the
+ * current page. A destructive operation always relists the selected card. */
+static int read_frames(const struct fos_lab_roll *r, struct fos_lab_frame *frames, int max, struct found *logs)
 {
     memset(frames, 0, sizeof(*frames) * max);
-    struct frames s = { frames, max, roll, 0, 0 };
-    each_log(frames_log, &s);
+    struct frames s = { .frames = frames, .roll = r, .max = max, .logs = logs };
+    if (logs || r->nlogs > 2)
+        each_log(frames_log, &s);
+    else for (int i = 0; i < r->nlogs; i++)
+    {
+        char name[16];
+        snprintf(name, sizeof(name), "ROLL_%03d.%s", r->number, r->lower[i] ? "txt" : "TXT");
+        frames_log(&s, roll_card(r->key), r->folders[i], name, r->number);
+    }
+    if (s.invalid || s.count != r->nlogs) return -1;
     int n = 0;
     for (int i = 0; i < max; i++)
     {
         if (frames[i].no) n = i + 1;
         else frames[i].no = i + 1;
     }
+    return n;
+}
+
+static int complete_jpeg(char *path)
+{
+    void *f = try_frame_prefixes(path);
+    if (!f) return 0;
+    int size = fos_port_size(path);
+    uint8_t h[3], end[2];
+    int ok = size > 32 && fos_port_read(f, h, 3) == 3 &&
+             h[0] == 0xff && h[1] == 0xd8 && h[2] == 0xff &&
+             fos_port_seek(f, size - 2) >= 0 && fos_port_read(f, end, 2) == 2 &&
+             end[0] == 0xff && end[1] == 0xd9;
+    fos_port_close(f);
+    return ok;
+}
+
+static void verify_pairs(struct fos_lab_roll *r, struct fos_lab_frame *frames)
+{
+    r->pending = r->shot;
+    if (!r->developed) return;
+    int n = r->jpeg_dir[0] ? read_frames(r, frames, FOS_MAX_FRAMES, 0) : 0;
+    for (int i = 0; i < r->shot; i++)
+    {
+        if (!fos_lab_ready(r, i + 1)) continue;
+        const char *base = i < n ? strrchr(frames[i].cr2, '/') : 0;
+        char path[96];
+        if (base)
+        {
+            snprintf(path, sizeof(path), "%s%s", r->jpeg_dir, base);
+            strcpy(path + strlen(path) - 3, "JPG");
+            if (complete_jpeg(path)) { r->pending--; continue; }
+        }
+        r->ready[i / 8] &= ~(1u << (i % 8));
+    }
+}
+
+/* Never treat a guessed folder, another card or a substituted camera
+ * prefix as authority to remove an original. Adobe RGB only replaces the
+ * first character of the logged prefix with an underscore. */
+static void *open_owned(char *path)
+{
+    void *f = fos_port_open(path, 0);
+    if (f) return f;
+    char *name = strrchr(path, '/') + 1;
+    char first = *name;
+    *name = '_';
+    f = fos_port_open(path, 0);
+    if (!f) *name = first;
+    return f;
+}
+
+static int resolve_frames(const struct fos_lab_roll *r, struct fos_lab_frame *frames, int max, struct found *logs)
+{
+    int n = read_frames(r, frames, max, logs);
+    if (n < 0 || (logs && n != r->shot)) return -1;
     /* a frame whose file has gone (deleted on the camera, or never a RAW)
      * can't be developed */
     char seen[4] = "";                  /* the prefix of Canon's names on this roll */
     for (int i = 0; i < n; i++)
     {
-        if (!frames[i].cr2[0]) { frames[i].missing = 1; continue; }
-        void *f = open_frame_file(frames[i].cr2);
+        if (!frames[i].cr2[0])
+        {
+            if (logs) return -1;
+            frames[i].missing = 1;
+            continue;
+        }
+        void *f = logs ? open_owned(frames[i].cr2) : open_frame_file(frames[i].cr2);
         if (f)
         {
             fos_port_close(f);
@@ -666,13 +773,20 @@ int fos_lab_frames(int roll, struct fos_lab_frame *frames, int max)
             if (!seen[0] && strlen(base) == 12) memcpy(seen, base, 4);
             continue;
         }
+        if (logs)
+        {
+            /* A fallback match can be viewed, but the log might be its
+             * only record. Keep both until the owner can be established. */
+            f = open_frame_file(frames[i].cr2);
+            if (f) { fos_port_close(f); return -1; }
+        }
         frames[i].missing = 1;
         /* shot with Image quality set to a JPEG one: Canon's .JPG of the
          * same name is there instead, and the darkroom can say so */
         char *ext = strrchr(frames[i].cr2, '.');
         if (!ext || strcmp(ext, ".CR2")) continue;
         memcpy(ext, ".JPG", 4);
-        f = open_frame_file(frames[i].cr2);
+        f = logs ? open_owned(frames[i].cr2) : open_frame_file(frames[i].cr2);
         if (f)
         {
             fos_port_close(f);
@@ -690,17 +804,12 @@ int fos_lab_frames(int roll, struct fos_lab_frame *frames, int max)
         base = base ? base + 1 : frames[i].cr2;
         if (strlen(base) == 12 && base[8] == '.') memcpy(base, seen, 4);
     }
-    /* Record the card where the frames actually reside */
-    for (int i = 0; i < n; i++)
-    {
-        const char *card = frames[i].missing ? 0 : card_of(frames[i].cr2);
-        if (card)
-        {
-            set_roll_card(roll, card);
-            break;
-        }
-    }
     return n;
+}
+
+int fos_lab_frames(const struct fos_lab_roll *r, struct fos_lab_frame *frames, int max)
+{
+    return resolve_frames(r, frames, max, 0);
 }
 
 /* ---------------------------------------------------------------- deleting a roll */
@@ -713,30 +822,50 @@ int fos_lab_frames(int roll, struct fos_lab_frame *frames, int max)
  * names are taken first and removed after, not while the folder is read.
  * How many files couldn't be removed; a folder that stays adds to *dirs. */
 #define SWEEP_MAX (2 * FOS_MAX_FRAMES + 2)       /* each frame's print and its zoom file, the sheet */
-struct sweep { int n; char names[SWEEP_MAX][13]; };
+struct sweep
+{
+    const struct fos_lab_frame *frames;
+    int count, jpeg, n;
+    char names[SWEEP_MAX][13];
+};
+
+static int own_print(const struct sweep *s, const char *name, int len)
+{
+    if (!s->jpeg)
+        return !strcmp(name, "SHEET.BMP") ||
+               (len == 7 && name[0] == 'F' && digits(name + 1, 2) &&
+                atoi(name + 1) > 0 && atoi(name + 1) <= s->count &&
+                (!strcmp(name + 3, ".BMP") || !strcmp(name + 3, ".ZOM")));
+    if (len != 12 || strcmp(name + 8, ".JPG")) return 0;
+    for (int i = 0; i < s->count; i++)
+    {
+        const char *base = strrchr(s->frames[i].cr2, '/');
+        if (base && (name[0] == base[1] || name[0] == '_') &&
+            !strncmp(name + 1, base + 2, 7)) return 1;
+    }
+    return 0;
+}
 
 static int sweep_entry(void *ctx, const char *name, int is_dir)
 {
     struct sweep *s = ctx;
     int len = (int) strlen(name);
-    if (!is_dir && len >= 5 && len <= 12 && s->n < SWEEP_MAX
-        && (!strcmp(name + len - 4, ".BMP") || !strcmp(name + len - 4, ".JPG") || !strcmp(name + len - 4, ".ZOM")))
+    if (!is_dir && s->n < SWEEP_MAX && own_print(s, name, len))
         memcpy(s->names[s->n++], name, len + 1);
     return 1;
 }
 
-static int sweep(const char *dir, int roll, int *dirs)
+static int sweep(const char *dir, int tag, const struct fos_lab_frame *frames, int count, int *dirs)
 {
-    struct sweep s;
-    s.n = 0;
+    struct sweep s = { .frames = frames, .count = count, .jpeg = tag != 0 };
     fos_port_list(dir, sweep_entry, &s);
     char path[160];
     int failed = 0;
     for (int i = 0; i <= s.n; i++)
     {
         if (i < s.n) snprintf(path, sizeof(path), "%s/%s", dir, s.names[i]);
-        else if (failed) break;
-        else snprintf(path, sizeof(path), "%s/ROLL%03d.TXT", dir, roll);      /* none in Rnnn: nothing to do */
+        else if (failed || !tag) break;
+        else snprintf(path, sizeof(path), "%s/ROLL%03d.TXT", dir, tag);
         failed += remove_logged(path);
     }
     int left = fos_port_list(dir, first_only, 0);       /* < 0: there was none */
@@ -744,51 +873,33 @@ static int sweep(const char *dir, int roll, int *dirs)
     return failed;
 }
 
-/* the roll's logs, one in each DCIM folder it ran into */
-static void logs_log(void *ctx, const char *card, const char *folder, const char *name, int number)
-{
-    struct found *f = ctx;
-    if (number == f->roll && f->n < 8) snprintf(f->paths[f->n++], sizeof(f->paths[0]), "%sDCIM/%s/%s", card, folder, name);
-}
-
 int fos_lab_delete(const struct fos_lab_roll *batch, int whole, struct fos_lab_frame *frames)
 {
     int roll = batch->number;
-    if (whole && (batch->digital || fos_port_get(FS_MODE) == FOS_DIGITAL)) return -1;
+    if (whole && (batch->unsafe || batch->digital || fos_port_get(FS_MODE) == FOS_DIGITAL)) return -1;
     struct fos_roll cam;
     fos_port_roll(&cam);
-    if (cam.loaded && cam.number == roll) return -1;           /* never the one in the camera */
-    /* its prints: the darkroom's, and its folder in DCIM, on either card */
-    const char *cards[2] = { fos_port_card(), other_card(fos_port_card()) };
-    struct found f;
-    f.roll = roll;
-    f.n = 0;
-    for (int c = 0; c < 2 && cards[c]; c++)
-        snprintf(f.paths[f.n++], sizeof(f.paths[0]), "%sML/DARKROOM/R%03d", cards[c], roll);
-    struct jpeg_scan js = { 0, 0, -1, 0, &f, 0 };
+    if (cam.loaded && fos_lab_key(cam.number) == batch->key) return -1;
+    const char *card = roll_card(batch->key);
+    struct found logs = { .roll = roll };
+    int n = whole ? resolve_frames(batch, frames, FOS_MAX_FRAMES, &logs)
+                  : read_frames(batch, frames, FOS_MAX_FRAMES, 0);
+    if (n < 0 || n != batch->shot) return -1;
+
+    struct found f = { .roll = roll };
+    snprintf(f.paths[f.n++], sizeof(f.paths[0]), "%sML/DARKROOM/R%03d", card, roll);
+    struct jpeg_scan js = { 0, 0, -1, 0, &f, card };
     char dcim[64];
-    for (int c = 0; c < 2 && cards[c]; c++)
-    {
-        js.card = cards[c];
-        snprintf(dcim, sizeof(dcim), "%sDCIM", cards[c]);
-        fos_port_list(dcim, jpeg_folder, &js);
-    }
+    snprintf(dcim, sizeof(dcim), "%sDCIM", card);
+    if (fos_port_list(dcim, jpeg_folder, &js) < 0) return -1;
     int failed = 0, dirs = 0;
-    for (int i = 0; i < f.n; i++) failed += sweep(f.paths[i], roll, &dirs);
+    for (int i = 0; i < f.n; i++) failed += sweep(f.paths[i], i ? roll : 0, frames, n, &dirs);
     if (whole)
     {
-        /* its frames, only those its logs list, by the names the darkroom
-         * finds them by (Canon's _MG_ in Adobe RGB, a JPEG where it was
-         * shot as one, each in its folder across IMG_9999); then the logs,
-         * last and only once every file has gone (an empty folder that
-         * stays doesn't count), so a roll that couldn't all go is still
-         * there to delete again */
-        int n = fos_lab_frames(roll, frames, FOS_MAX_FRAMES);
         for (int i = 0; i < n; i++)
             if (!frames[i].missing || frames[i].jpeg) failed += remove_logged(frames[i].cr2);
-        f.n = 0;
-        if (!failed) each_log(logs_log, &f);
-        for (int i = 0; i < f.n; i++) failed += remove_logged(f.paths[i]);
+        if (!failed)
+            for (int i = 0; i < logs.n; i++) failed += remove_logged(logs.paths[i]);
     }
     failed += dirs;
     char msg[64];
