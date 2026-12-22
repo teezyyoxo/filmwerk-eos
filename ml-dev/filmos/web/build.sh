@@ -13,6 +13,10 @@ CC=${CC:-clang}
 VERSION=$(tr -d ' \r\n' < ../../../VERSION)
 CFLAGS="--target=wasm32-wasi --sysroot=$SYSROOT -O2 -std=gnu99 -Wall -Wno-unused-parameter -DMFILM_VERSION=\"$VERSION\""
 
+BUILD_ID=$(python3 ../../tools/build_id.py web)
+CFLAGS+=" -DMFILM_BUILD_ID=\"$BUILD_ID\""
+echo "FilmwerkEOS web $VERSION ($BUILD_ID)"
+
 # the fonts and the films, as the camera finds them on its card (sim's Makefile)
 make -C ../sim out/FOSFONT.BIN out/FOSFILMS.BIN >/dev/null
 cp ../sim/out/FOSFONT.BIN ../sim/out/FOSFILMS.BIN "$OUT/"

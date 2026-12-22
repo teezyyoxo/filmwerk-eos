@@ -46,6 +46,7 @@ void dark_key(int k) { nd_key(k); }
 int  dark_update(int dt) { return 0; }
 void dark_draw() { nd_draw(); }
 
+int dark_prepare_batch(const struct fos_roll *active) { return 0; }
 void dark_queue_clear() {}
 void dark_queue_add(int roll) {}
 void develop_enter(int arg) { nd_bake(); }

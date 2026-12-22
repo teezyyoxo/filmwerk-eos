@@ -614,7 +614,7 @@ static void plate_meter(const struct fos_hud *h, const struct fos_hud_palette *p
 void fos_hud_plate_rows(uint8_t *buf, int pitch, int y0, int rows, const struct fos_hud *h, const struct fos_hud_palette *p)
 {
     band(buf, pitch, y0, rows, p);
-    char b[24];
+    char b[48];
     fill(0, 0, W, H, p->black);
 
     /* the maker's plate: name, and the film loaded */
@@ -682,7 +682,8 @@ void fos_hud_plate_rows(uint8_t *buf, int pitch, int y0, int rows, const struct 
         for (int i = 0; i < n; i++)
             fill(28 + i * fw, 364, fw > 3 ? fw - 3 : 1, 10,
                  i < done ? p->gray[60] : i == done ? p->red : p->gray[18]);
-        snprintf(b, sizeof(b), "%d shot   %d left", done, n - done);
+        if (h->digital && done == n) snprintf(b, sizeof(b), "Next shot starts a new batch");
+        else snprintf(b, sizeof(b), "%d shot   %d left", done, n - done);
         if (h->roll_number)
         {
             char id[20];

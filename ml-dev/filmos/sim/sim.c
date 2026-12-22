@@ -214,8 +214,10 @@ int fos_port_action(int a, int x, int y)
         roll.shot = 0; roll.nrecent = 0;
         strcpy(roll.loaded_at, "2026-10-22 09:41");
     }
-    if (a == FA_NEXT_BATCH && ui_digital() && roll.loaded && roll.number == x && roll.shot)
+    if (a == FA_NEXT_BATCH)
     {
+        if (!ui_digital() || !roll.loaded || roll.number != x || !roll.shot ||
+            (y && y != roll.shot) || getenv("FOS_FAIL_LOAD")) return 0;
         roll.number++;
         roll.shot = roll.nrecent = 0;
         roll.exposures = FOS_BATCH_FRAMES;
@@ -241,6 +243,8 @@ const char *fos_port_lens_name() { return "Manual lens"; }
 #define MFILM_VERSION "dev"
 #endif
 const char *fos_port_version() { return MFILM_VERSION; }
+int fos_port_mode_count() { return FOS_MODE_COUNT; }
+const char *fos_port_build() { return MFILM_BUILD_ID; }
 void fos_port_stat(const struct fos_stat *s) { }
 
 static int key_of(const char *s)
@@ -266,6 +270,8 @@ int main(int argc, char **argv)
     if (getenv("FOS_MODE")) settings[FS_MODE] = atoi(getenv("FOS_MODE"));     /* 1: Realistic */
     /* FOS_RECENT=0x040201: the films loaded last, newest in the low byte, each film + 1 */
     if (getenv("FOS_RECENT")) settings[FS_RECENT] = (int) strtol(getenv("FOS_RECENT"), 0, 0);
+    if (getenv("FOS_FAVORITES")) settings[FS_FAVORITES] = (int) strtoul(getenv("FOS_FAVORITES"), 0, 0);
+    if (getenv("FOS_LOG_ERROR")) settings[FS_LOG_ERROR] = 1;
     if (getenv("FOS_HUD_STYLE")) settings[FS_HUD_STYLE] = atoi(getenv("FOS_HUD_STYLE"));
     if (getenv("FOS_SIZE")) settings[FS_SIZE] = atoi(getenv("FOS_SIZE"));
     if (getenv("FOS_STAMP")) settings[FS_STAMP] = atoi(getenv("FOS_STAMP"));
@@ -334,6 +340,9 @@ int main(int argc, char **argv)
     if (getenv("FOS_FAIL_LOAD"))
         fprintf(stderr, "after failed load: roll %d stock %d selected %d recent %d\n",
                 roll.number, roll.film, settings[FS_FILM], settings[FS_RECENT]);
+    if (getenv("FOS_REPORT_BATCH"))
+        fprintf(stderr, "batch %d shot %d size %d pins %08x recent %08x\n",
+                roll.number, roll.shot, settings[FS_SIZE], (unsigned) settings[FS_FAVORITES], (unsigned) settings[FS_RECENT]);
     if (getenv("FOS_REPORT_APPEARANCE"))
         fprintf(stderr, "themes %d %d %d, light %d %d %d, fonts %d %d, mode %d, shot %d\n",
                 settings[FS_THEME], settings[FS_LV_THEME], settings[FS_PLATE_THEME],

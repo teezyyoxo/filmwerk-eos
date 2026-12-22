@@ -111,6 +111,8 @@ void ui_aperture(int cx, int cy, int R, int open, int angle);
 
 /* ---------------------------------------------------------------- screens */
 
+int shelf_pinned(int film);
+void shelf_pin(int film);
 void shelf_enter(int arg);
 void shelf_leave();
 void shelf_key(int key);
@@ -144,6 +146,7 @@ void dark_draw();
 /* developing the rolls queued with dark_queue (arg unused) */
 void dark_queue_clear();
 void dark_queue_add(int roll);
+int dark_prepare_batch(const struct fos_roll *active);
 void develop_enter(int arg);
 void develop_leave();
 void develop_key(int key);

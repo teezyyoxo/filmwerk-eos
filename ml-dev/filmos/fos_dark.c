@@ -605,6 +605,25 @@ void dark_queue_clear() { nqueue = 0; }
 static void queue_key(int key) { if (dark_mem() && nqueue < MAX_ROLLS) queue[nqueue++] = key; }
 void dark_queue_add(int roll) { queue_key(fos_lab_key(roll)); }
 
+/* Validate the card log and reserve the queue before committing a new batch.
+ * Never fall back to "everything waiting" when the current log is missing. */
+int dark_prepare_batch(const struct fos_roll *active)
+{
+    dark_queue_clear();
+    if (!dark_mem() || !active->loaded || !active->shot) return 0;
+    rescan();
+    int i = locate_roll(fos_lab_key(active->number));
+    if (i < 0) return 0;
+    const struct fos_lab_roll *r = &rolls[i];
+    if (!r->in_camera || !r->digital || r->unsafe || r->gone[0] || r->film != active->film ||
+        r->shot != active->shot || r->pending != active->shot ||
+        fos_lab_frames(r, dm->frames, FOS_MAX_FRAMES) != active->shot) return 0;
+    for (int k = 0; k < active->shot; k++)
+        if (dm->frames[k].missing) return 0;
+    queue_key(r->key);
+    return 1;
+}
+
 /* the print's picture, small and grey, for the tray */
 static void load_tray_image(const char *path)
 {

@@ -5,6 +5,10 @@ CFLAGS = -DFOS_SIMULATOR -O2 -g -Wall -Wextra -Wno-unused-parameter -Wdouble-pro
 # M-Film's version, as the camera build gets it (VERSION at the top of the repository)
 CFLAGS += -DMFILM_VERSION='"$(shell tr -d " \r\n" < ../../../VERSION)"'
 
+BUILD_ID := $(shell python3 ../../tools/build_id.py sim)
+CFLAGS += -DMFILM_BUILD_ID='"$(BUILD_ID)"'
+out/sim out/sim-big out/sim-san: ../../../VERSION ../../tools/build_id.py Makefile
+
 out/sim: $(SRC) ../*.h out/FOSFONT.BIN out/FOSFILMS.BIN
 	mkdir -p out
 	$(CC) $(CFLAGS) -o $@ $(SRC) -lm

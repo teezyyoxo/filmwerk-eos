@@ -67,7 +67,7 @@ static void film_card()
 
     fos_text_c(cv, &fos_font_xs, cx, CARD_Y + 26, "IN CAMERA", C_TEXT3, OPAQUE, 48);
     int y = CARD_Y + 250;
-    snprintf(b, sizeof(b), "ROLL %03d", ui_roll.number);
+    snprintf(b, sizeof(b), ui_digital() ? "BATCH %03d" : "ROLL %03d", ui_roll.number);
     fos_text_c(cv, &fos_font_xs, cx, y, b, C_ACCENT, OPAQUE, 64);
     fos_text_c(cv, &fos_font_lg, cx, y + 30, fos_films[ui_roll.film].name, C_TEXT, OPAQUE, 0);
 
@@ -82,7 +82,9 @@ static void film_card()
     if (shot < n)
         fos_fill(cv, sx + shot * (fw + gap), sy, fw, 12, C_ACCENT);
     int left = n - shot;
-    if (ui_digital())
+    if (ui_digital() && left <= 0)
+        snprintf(b, sizeof(b), "Next shot starts a new batch");
+    else if (ui_digital())
         snprintf(b, sizeof(b), "%d shot " T_DOT " %d left in batch", shot, left);
     else if (left > 0)
         snprintf(b, sizeof(b), "%d shot " T_DOT " %d left", shot, left);
@@ -178,7 +180,7 @@ static void home_open(int action)
     {
         case HA_LOAD:
         case HA_FILM:     ui_go(SCR_SHELF, 1, GO_PUSH); break;
-        case HA_ROLL:     ui_go(ui_digital() ? SCR_DARK : SCR_ROLL, 0, GO_PUSH); break;
+        case HA_ROLL:     ui_go(SCR_ROLL, 0, GO_PUSH); break;
         case HA_END:      ui_go(SCR_ROLL, 1, GO_PUSH); break;      /* with its question up */
         case HA_DARK:     ui_go(SCR_DARK, 0, GO_PUSH); break;
         case HA_SETTINGS: ui_go(SCR_PAGE, PAGE_SETTINGS, GO_PUSH); break;
@@ -285,7 +287,7 @@ static void home_row(int i, int selected)
         case HA_DARK:
             icon = ICON_PRINTS;
             title = "Darkroom";
-            snprintf(sub, sizeof(sub), "Develop your rolls " T_DOT " your prints");
+            snprintf(sub, sizeof(sub), ui_digital() ? "All batches " T_DOT " your prints" : "Develop your rolls " T_DOT " your prints");
             break;
         case HA_SETTINGS:
             icon = ICON_SYSTEM;
@@ -523,7 +525,10 @@ static void pages_fit()
                 && fos_port_get(src[i].setting) < 0) continue;
             if (src[i].kind == IT_PAGE && src[i].setting == PAGE_PLATE &&
                 fos_port_get(FS_PLATE_FONT) < 0) continue;
-            fitted[n++] = src[i];
+            fitted[n] = src[i];
+            if (src[i].kind == IT_CHOICE && src[i].setting == FS_MODE)
+                fitted[n].n = fos_port_mode_count();
+            n++;
         }
         pages[p].items = fitted + first;
         pages[p].n = n - first;
@@ -1093,15 +1098,15 @@ static void preview_about()
 {
     int cx = PV_X + PV_W / 2;
     fos_text_cfit(cv, &fos_font_xs, cx, PV_Y + PV_H - 14, "ABOUT", C_TEXT3, OPAQUE, 48, FOS_BIG(FOS_W, PV_W - 16));
-    ui_aperture(cx, PV_Y + 56, 40, 1700, 5000);
-    ui_wordmark(&fos_font_lg, cx, PV_Y + 132, 1, OPAQUE);
-    fos_text_cfit(cv, &fos_font_sm, cx, PV_Y + 156, fos_port_model(), C_TEXT2, OPAQUE, 0, FOS_BIG(FOS_W, PV_W - 16));
-    /* The four credit lines are only 18 pixels apart on both layouts. */
+    ui_aperture(cx, PV_Y + 44, 31, 1700, 5000);
+    ui_wordmark(&fos_font_lg, cx, PV_Y + 106, 1, OPAQUE);
+    fos_text_cfit(cv, &fos_font_sm, cx, PV_Y + 129, "Created by @teezyyoxo", C_ACCENT, OPAQUE, 0, PV_W - 16);
+    fos_text_cfit(cv, &fos_font_sm, cx, PV_Y + 158, fos_port_model(), C_TEXT2, OPAQUE, 0, PV_W - 16);
     const struct fos_font *caption = FOS_BIG(&fos_font_xs, &fos_font_sm_fine);
-    fos_text_cfit(cv, caption, cx, PV_Y + 186, "M-Film by HNGSeries", C_TEXT2, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
     char b[48];
-    snprintf(b, sizeof(b), "VERSION %s " T_DOT " %s", fos_port_version(), __DATE__);
-    fos_text_cfit(cv, caption, cx, PV_Y + 204, b, C_TEXT3, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
+    snprintf(b, sizeof(b), "v%s " T_DOT " %s", fos_port_version(), fos_port_build());
+    fos_text_cfit(cv, caption, cx, PV_Y + 176, b, C_TEXT3, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
+    fos_text_cfit(cv, caption, cx, PV_Y + 204, "Based on M-Film by HNGSeries", C_TEXT2, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
     fos_text_cfit(cv, caption, cx, PV_Y + 222, "MAGIC LANTERN INSIDE", C_TEXT3, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
     fos_text_cfit(cv, caption, cx, PV_Y + 240, "BARLOW TYPEFACE " T_DOT " SIL OFL", C_TEXT3, OPAQUE, FOS_BIG(24, 0), PV_W - 16);
 }
@@ -1275,14 +1280,20 @@ static int roll_sheet_drawn;            /* the last frame had the sheet on it */
 #define DIAL_CY  244
 #define DIAL_R   118
 
+static int batch_paused;
+static int batch_size() { return fos_clamp(fos_port_get(FS_SIZE), 0, FOS_SIZES - 1); }
+
 static void roll_bake()
 {
     ui_bg_plain();
     ui_to_bg(1);
-    ui_status_bar("ROLL");
-    struct hint h1[] = { { "SET", ui_realistic() ? "Rewind roll" : "Finish roll" }, { "MENU", "Back" } };
+    ui_status_bar(ui_digital() ? "ACTIVE BATCH" : "ROLL");
+    const char *action = ui_digital() ? "Develop batch" : ui_realistic() ? "Rewind roll" : "Finish roll";
+    struct hint h1[] = { { "SET", action }, { FOS_KEY_INFO, shelf_pinned(ui_roll.film) ? "Unpin film" : "Pin film" }, { "MENU", "Back" } };
     struct hint h2[] = { { "SET", "Load film" }, { "MENU", "Back" } };
-    if (ui_roll.loaded) ui_hints(h1, 2); else ui_hints(h2, 2);
+    if (!ui_roll.loaded) ui_hints(h2, 2);
+    else if (ui_digital() && (!ui_roll.shot || batch_paused)) ui_hints(h1 + 1, 2);
+    else ui_hints(h1, 3);
     ui_to_bg(0);
 }
 
@@ -1291,10 +1302,36 @@ void roll_enter(int arg)
     fos_port_roll(&ui_roll);
     dial.x = -1.5f; dial.v = 0;     /* from "S", like a fresh counter */
     roll_sheet_drawn = 0;
-    asking_rewind = arg == 1 && ui_roll.loaded;     /* the roll has just been finished */
+    batch_paused = fos_port_get(FS_LOG_ERROR);
+    asking_rewind = !ui_digital() && arg == 1 && ui_roll.loaded;     /* the roll has just been finished */
     sheet.x = 0; sheet.v = 0;
     rewinding = 0;
     roll_bake();
+}
+
+static void batch_confirm(int k)
+{
+    if (k == FK_MENU) asking_rewind = 0;
+    else if (k == FK_INFO || k == FK_RIGHT || k == FK_WHEEL_R)
+        fos_port_set(FS_SIZE, (batch_size() + 1) % FOS_SIZES);
+    else if (k == FK_LEFT || k == FK_WHEEL_L)
+        fos_port_set(FS_SIZE, (batch_size() + FOS_SIZES - 1) % FOS_SIZES);
+    else if (k == FK_SET)
+    {
+        asking_rewind = 0;
+        if (!fos_port_get(FS_LOG_ERROR) && dark_prepare_batch(&ui_roll) &&
+            fos_port_action(FA_NEXT_BATCH, ui_roll.number, ui_roll.shot))
+        {
+            fos_port_roll(&ui_roll);
+            ui_go(SCR_DEVELOP, 0, GO_FADE);
+            return;
+        }
+        dark_queue_clear();
+        roll_enter(0);
+        ui_clobbered = 1;
+        ui_toast("Check the batch and card. Nothing developed.");
+    }
+    ui_damage_all();
 }
 
 void roll_key(int k)
@@ -1302,6 +1339,7 @@ void roll_key(int k)
     if (rewinding) return;
     if (asking_rewind)
     {
+        if (ui_digital()) { batch_confirm(k); return; }
         if (k == FK_SET || k == FK_INFO)
         {
             asking_rewind = 0;
@@ -1317,8 +1355,18 @@ void roll_key(int k)
     }
     switch (k)
     {
+        case FK_INFO:
+            if (ui_roll.loaded)
+            {
+                shelf_pin(ui_roll.film);
+                roll_bake();
+                ui_clobbered = 1;
+            }
+            break;
         case FK_SET:
-            if (ui_roll.loaded) asking_rewind = 1;
+            if (ui_digital() && batch_paused) ui_toast("Logging paused. Retry from Home.");
+            else if (ui_digital() && ui_roll.loaded && !ui_roll.shot) ui_toast("No frames to develop yet");
+            else if (ui_roll.loaded) asking_rewind = 1;
             else ui_go(SCR_SHELF, 1, GO_PUSH);
             break;
         case FK_MENU:
@@ -1333,6 +1381,12 @@ void roll_key(int k)
 
 int roll_update(int dt)
 {
+    if (ui_digital() && batch_paused != fos_port_get(FS_LOG_ERROR))
+    {
+        roll_enter(0);
+        ui_clobbered = 1;
+        ui_damage_all();
+    }
     int moving = 0;
     float target = ui_roll.loaded ? ui_roll.shot : -1.5f;
     if (rewinding)
@@ -1436,12 +1490,21 @@ void roll_draw()
         return;
     }
     const struct fos_film *f = &fos_films[ui_roll.film];
-    snprintf(b, sizeof(b), "ROLL %03d", ui_roll.number);
+    snprintf(b, sizeof(b), ui_digital() ? "BATCH %03d" : "ROLL %03d", ui_roll.number);
     fos_text(cv, &fos_font_xs, x, 96, b, C_ACCENT, OPAQUE, 64);
     fos_text(cv, &fos_font_lg, x, 132, f->name, C_TEXT, OPAQUE, 0);
-    snprintf(b, sizeof(b), "%s " T_DOT " ISO %d " T_DOT " %d exposures", f->process, f->box_iso, ui_roll.exposures);
+    if (ui_digital())
+        snprintf(b, sizeof(b), "%d of %d frames " T_DOT " ISO %d", ui_roll.shot, ui_roll.exposures, f->box_iso);
+    else
+        snprintf(b, sizeof(b), "%s " T_DOT " ISO %d " T_DOT " %d exposures", f->process, f->box_iso, ui_roll.exposures);
     fos_text(cv, &fos_font_sm, x, 158, b, C_TEXT2, OPAQUE, 0);
-    if (ui_roll.loaded_at[0])
+    if (ui_digital())
+    {
+        const char *state = batch_paused ? "Logging paused " T_DOT " retry from Home" :
+                            ui_roll.shot >= ui_roll.exposures ? "Next shot starts a new batch" : "Logging active";
+        fos_text(cv, &fos_font_sm, x, 182, state, batch_paused ? C_RED : C_ACCENT, OPAQUE, 0);
+    }
+    else if (ui_roll.loaded_at[0])
     {
         snprintf(b, sizeof(b), "Loaded %s", ui_roll.loaded_at);
         fos_text(cv, &fos_font_sm, x, 180, b, C_TEXT3, OPAQUE, 0);
@@ -1453,7 +1516,7 @@ void roll_draw()
     fos_fill(cv, x, y + 8, 340, 1, C_LINE);
     y += 34;
     if (!ui_roll.nrecent)
-        fos_text(cv, &fos_font_sm, x, y, "Nothing shot yet " T_MDASH " the roll is fresh.", C_TEXT3, OPAQUE, 0);
+        fos_text(cv, &fos_font_sm, x, y, ui_digital() ? "Ready for the first shot" : "Nothing shot yet " T_MDASH " the roll is fresh.", C_TEXT3, OPAQUE, 0);
     for (int i = 0; i < ui_roll.nrecent && i < FOS_RECENT; i++, y += 30)
     {
         snprintf(b, sizeof(b), "%d", ui_roll.recent[i].no);
@@ -1463,6 +1526,21 @@ void roll_draw()
         fos_text(cv, &fos_font_md, x + 140, y, b, C_TEXT3, OPAQUE, 0);
     }
 
+    if (ui_digital())
+    {
+        if (sheet.x > 0)
+        {
+            int exact;
+            char body[96], size[24];
+            snprintf(b, sizeof(b), "Develop batch %03d%s", ui_roll.number,
+                     fos_port_battery(&exact) <= 10 ? "? Low battery" : "?");
+            snprintf(body, sizeof(body), "%d frame%s. This closes the batch and keeps the same film.",
+                     ui_roll.shot, ui_roll.shot == 1 ? "" : "s");
+            snprintf(size, sizeof(size), "Size: %s", size_choices[batch_size()]);
+            ui_sheet3(sheet.x, b, body, "Develop", size, "Cancel");
+        }
+        return;
+    }
     if (rewinding && ui_realistic())
     {
         float t = clampf(rewind_t / 900.0f, 0, 1);

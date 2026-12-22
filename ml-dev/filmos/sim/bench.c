@@ -22,6 +22,8 @@ void fos_port_present(const uint8_t *r, int p, int a, int b) {}
 void fos_port_palette() {}
 int fos_port_lens_manual() { return 1; }
 const char *fos_port_lens_name() { return ""; }
+int fos_port_mode_count() { return FOS_MODE_COUNT; }
+const char *fos_port_build() { return "bench"; }
 const char *fos_port_version() { return ""; }
 void fos_port_stat(const struct fos_stat *s) { }
 static double now() { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }

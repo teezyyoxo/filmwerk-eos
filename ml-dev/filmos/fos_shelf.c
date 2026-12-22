@@ -47,9 +47,10 @@ static int16_t info_row0[128], info_row1[128];     /* inked span of each row */
 static struct spring pos;           /* carousel, in places on the shelf */
 static int target;                  /* the selected film's place on the shelf */
 #define G_RECENT    FOS_NGROUPS     /* the shelf of the films loaded last */
-#define NSHELVES    (FOS_NGROUPS + 1)
-static const int8_t shelf_order[NSHELVES] = { G_RECENT, FOS_GROUP_COLOUR, FOS_GROUP_SLIDE, FOS_GROUP_BW, FOS_GROUP_CINE };
-static int group;                   /* the shelf: FOS_GROUP_*, or G_RECENT */
+#define G_FAVORITES (FOS_NGROUPS + 1)
+#define NSHELVES    (FOS_NGROUPS + 2)
+static const int8_t shelf_order[NSHELVES] = { G_FAVORITES, G_RECENT, FOS_GROUP_COLOUR, FOS_GROUP_SLIDE, FOS_GROUP_BW, FOS_GROUP_CINE };
+static int group;                   /* a stock group, Recents or Favorites */
 static int list[MAX_LIST], nlist;   /* its films */
 static int group_at[NSHELVES];      /* the place last chosen on each shelf */
 static struct spring drop;          /* a new shelf's canisters dropping in, 1 -> 0 */
@@ -148,10 +149,11 @@ static int shelf_list(int g, int film)
     int at = -1;
     group = g;
     nlist = 0;
-    if (g == G_RECENT)
+    if (g == G_RECENT || g == G_FAVORITES)
     {
-        unsigned r = (unsigned) fos_port_get(FS_RECENT);
-        for (int k = 0; k < FOS_NRECENT; k++, r >>= 8)
+        unsigned r = (unsigned) fos_port_get(g == G_RECENT ? FS_RECENT : FS_FAVORITES);
+        int slots = g == G_RECENT ? FOS_NRECENT : FOS_NFAVORITES;
+        for (int k = 0; k < slots; k++, r >>= 8)
         {
             int i = (int) (r & 0xFF) - 1, seen = 0;
             for (int j = 0; j < nlist; j++) seen |= list[j] == i;
@@ -168,6 +170,34 @@ static int shelf_list(int g, int film)
             list[nlist++] = i;
         }
     return at;
+}
+
+int shelf_pinned(int film)
+{
+    unsigned pins = (unsigned) fos_port_get(FS_FAVORITES);
+    for (int i = 0; i < FOS_NFAVORITES; i++, pins >>= 8)
+        if ((pins & 255) == (unsigned) film + 1) return 1;
+    return 0;
+}
+
+/* Preserve the order of the remaining pins. Loading a film never evicts one. */
+void shelf_pin(int film)
+{
+    unsigned pins = (unsigned) fos_port_get(FS_FAVORITES), next = 0;
+    int n = 0, remove = shelf_pinned(film);
+    for (int i = 0; i < FOS_NFAVORITES; i++, pins >>= 8)
+    {
+        unsigned id = pins & 255;
+        if (id && id != (unsigned) film + 1) next |= id << (8 * n++);
+    }
+    if (!remove)
+    {
+        if (n == FOS_NFAVORITES) { ui_toast("Favorites full. Unpin a film first."); return; }
+        next |= (unsigned) (film + 1) << (8 * n);
+    }
+    fos_port_set(FS_FAVORITES, (int) next);
+    info_film = -1;
+    ui_toast(remove ? "Removed from Favorites" : "Pinned to Favorites");
 }
 
 /* the labels the shelf will show first, painted now rather than mid-glide */
@@ -576,7 +606,23 @@ void shelf_key(int k)
             break;
         }
         case FK_INFO:
-            if (ui_digital()) break;
+            if (ui_digital())
+            {
+                int film = list[target];
+                shelf_pin(film);
+                if (group == G_FAVORITES)
+                {
+                    shelf_list(G_FAVORITES, -1);
+                    if (!nlist) target = shelf_list(fos_films[film].group, film);
+                    target = fos_clamp(target, 0, nlist - 1);
+                    group_at[group] = target;
+                    pos.x = target; pos.v = 0;
+                    paint_around(target);
+                }
+                bake();
+                ui_clobbered = 1;
+                break;
+            }
             exp_prev = exp_sel;
             exp_sel = (exp_sel + (k == FK_UP ? FOS_NEXP - 1 : 1)) % FOS_NEXP;
             exp_roll.x = 0; exp_roll.v = 0;
@@ -736,7 +782,7 @@ static void chips_layout()
 
 static const char *shelf_name(int g)
 {
-    return g == G_RECENT ? "RECENT" : fos_group_names[g];
+    return g == G_FAVORITES ? "FAVORITES" : g == G_RECENT ? "RECENT" : fos_group_names[g];
 }
 
 static void draw_static(int alpha)
@@ -745,19 +791,27 @@ static void draw_static(int alpha)
                         { "SET", roll_in_progress() ? (ui_realistic() ? "Rewind & load" : "Finish & load") : "Load" }, { "MENU", "Back" },
                         { "PLAY", "Sample" } };
     int nh = has_samples ? 6 : 5;
-    if (ui_digital()) { memmove(h + 2, h + 3, (nh - 3) * sizeof(h[0])); nh--; }
+    if (ui_digital()) h[2].label = "Pin / unpin";
     if (alpha >= OPAQUE) ui_hints(h, nh);
     /* the shelves, this one lit */
-    int tw = -30, recent = fos_port_get(FS_RECENT) != 0;
-    for (int k = recent ? 0 : 1; k < NSHELVES; k++) tw += fos_text_w(&fos_font_xs, shelf_name(shelf_order[k]), 64) + 30;
-    int tx = 360 - tw / 2;
-    for (int k = recent ? 0 : 1; k < NSHELVES; k++)
+    int gap = FOS_BIG(24, 14), tracking = FOS_BIG(48, 16), tw = -gap;
+    int widths[NSHELVES] = {0};
+    for (int k = 0; k < NSHELVES; k++)
     {
         int g = shelf_order[k];
-        int w = fos_text_w(&fos_font_xs, shelf_name(g), 64);
-        fos_text(cv, &fos_font_xs, tx, TABS_Y, shelf_name(g), g == group ? C_ACCENT : C_TEXT3, alpha, 64);
+        if ((g == G_RECENT && !fos_port_get(FS_RECENT)) ||
+            (g == G_FAVORITES && !fos_port_get(FS_FAVORITES))) continue;
+        widths[k] = fos_text_w(&fos_font_xs, shelf_name(g), tracking);
+        tw += widths[k] + gap;
+    }
+    int tx = 360 - tw / 2;
+    for (int k = 0; k < NSHELVES; k++)
+    {
+        int g = shelf_order[k], w = widths[k];
+        if (!w) continue;
+        fos_text(cv, &fos_font_xs, tx, TABS_Y, shelf_name(g), g == group ? C_ACCENT : C_TEXT3, alpha, tracking);
         if (g == group) fos_rrect(cv, tx + w / 2 - 8, TABS_Y + 6, 16, 3, 1, C_ACCENT, alpha);
-        tx += w + 30;
+        tx += w + gap;
     }
     for (int i = 0; i < 3; i++)
     {
@@ -799,12 +853,21 @@ static void draw_dot_marker()
 #define INFO_Y1 (DESC_Y + 8)
 #define INFO_H  (INFO_Y1 - INFO_Y0)
 
+static const char *brand_line(int film, char *buf, int size)
+{
+    const char *brand = fos_films[film].brand;
+    if (!shelf_pinned(film)) return brand;
+    snprintf(buf, size, "%s " T_DOT " PINNED", brand);
+    return buf;
+}
+
 static void info_build(int film)
 {
+    char brand[64];
     const struct fos_film *f = &fos_films[film];
     const struct { const struct fos_font *font; int y; const char *s; int track; } part[3] =
     {
-        { &fos_font_xs, BRAND_Y, f->brand, 64 },
+        { &fos_font_xs, BRAND_Y, brand_line(film, brand, sizeof(brand)), 64 },
         { &fos_font_xl, NAME_Y, f->name, 0 },
         { &fos_font_sm, DESC_Y, f->desc, 0 },
     };
@@ -893,7 +956,8 @@ static void draw_info()
         }
         else
         {
-            fos_text_c(cv, &fos_font_xs, 360 + xo, BRAND_Y, f->brand, C_ACCENT, alpha, 64);
+            char brand[64];
+            fos_text_c(cv, &fos_font_xs, 360 + xo, BRAND_Y, brand_line(ni, brand, sizeof(brand)), C_ACCENT, alpha, 64);
             fos_text_c(cv, &fos_font_xl, 360 + xo, NAME_Y, f->name, C_TEXT, alpha, 0);
             fos_text_c(cv, &fos_font_sm, 360 + xo, DESC_Y, f->desc, C_TEXT2, alpha, 0);
         }
@@ -944,10 +1008,10 @@ static void draw_loading()
     {
         int a = (int) (ta * 256);
         char b[48];
-        snprintf(b, sizeof(b), "ROLL %03d", ui_roll.number);
+        snprintf(b, sizeof(b), ui_digital() ? "BATCH %03d" : "ROLL %03d", ui_roll.number);
         fos_text_c(cv, &fos_font_xs, 360, BRAND_Y + 8, b, C_ACCENT, a, 64);
         fos_text_c(cv, &fos_font_xl, 360, NAME_Y + 8 - (int) ((1 - ta) * 12), "Loaded", C_TEXT, a, 0);
-        snprintf(b, sizeof(b), "%s  " T_DOT "  %d exposures", fos_films[list[target]].name, fos_exposure_choices[exp_sel]);
+        snprintf(b, sizeof(b), ui_digital() ? "%s  " T_DOT "  %d per batch" : "%s  " T_DOT "  %d exposures", fos_films[list[target]].name, fos_exposure_choices[exp_sel]);
         fos_text_c(cv, &fos_font_sm, 360, DESC_Y + 8, b, C_TEXT2, a, 0);
     }
 }

@@ -153,11 +153,13 @@ void fos_port_roll(struct fos_roll *r) { *r = roll; }
  * exposure simulation on it; and around it, whether it is a DSLR: no
  * LiveView until its LV button, the top plate on the back screen meanwhile */
 static char model[48] = "Canon EOS M";
-static int dslr, swivel, expsim = 1, lv = 1;
+static int dslr, swivel, expsim = 1, lv = 1, digital_capable;
+int fos_port_mode_count() { return digital_capable ? 3 : 2; }
 
 EXPORT("web_model") char *web_model_buf() { return model; }
-EXPORT("web_config") void web_config(int is_dslr, int can_swivel, int can_expsim)
+EXPORT("web_config") void web_config(int is_dslr, int can_swivel, int can_expsim, int is_60d_111)
 {
+    digital_capable = is_60d_111;
     dslr = is_dslr;
     swivel = can_swivel;
     expsim = can_expsim;
@@ -175,24 +177,49 @@ int fos_port_get(int s)
     if (s == FS_PLATE_FONT && !dslr) return -1;
     return s >= 0 && s < FS_COUNT ? settings[s] : 0;
 }
+static int load_roll(int film, int exposures);
+static int log_shot();
+static char shot_time[20], shot_aperture[8];
+
 void fos_port_set(int s, int v)
 {
+    if (s == FS_MODE)
+    {
+        if (settings[FS_LOG_ERROR] || v < FOS_BASIC || v >= fos_port_mode_count() || v == settings[s]) return;
+        int old_mode = settings[s];
+        settings[s] = v;
+        if (roll.loaded && (old_mode == FOS_DIGITAL || ui_digital()) &&
+            !load_roll(roll.film, fos_exposure_choices[settings[FS_EXP]]))
+            settings[s] = old_mode;
+        return;
+    }
     if ((s == FS_SCR_FLIP && !swivel) || (s == FS_EXPSIM && !expsim)) return;
     if (s >= 0 && s < FS_COUNT) settings[s] = v;
     if (s == FS_SCR_STD || s == FS_SCR_SAT || s == FS_SCR_WARM || s == FS_SCR_BRIGHT) fos_port_palette();
     if (s == FS_SCR_FLIP) web_event(EV_SCREEN, v, 0);      /* the page turns its screen */
 }
 
-static void log_append(const char *line)
+static int log_append(int number, const char *line)
 {
     char path[64];
-    snprintf(path, sizeof(path), DCIM "/ROLL_%03d.TXT", roll.number);
+    snprintf(path, sizeof(path), DCIM "/ROLL_%03d.TXT", number);
     FILE *f = fopen(path, "ab");
-    if (f) { fputs(line, f); fclose(f); }
+    if (!f) return 0;
+    int wrote = fputs(line, f) >= 0;
+    return fclose(f) == 0 && wrote;
 }
 
-static void load_roll(int film, int exposures)
+static int load_roll(int film, int exposures)
 {
+    if (roll.number >= 999) return 0;
+    if (ui_digital()) exposures = FOS_BATCH_FRAMES;
+    char when[20], head[200];
+    web_clock(when, sizeof(when), 1);
+    snprintf(head, sizeof(head), "# ML film mode roll log (filmroll module)\nroll = %03d\nfilm = %s\nexposures = %d\nloaded = %s:00\n%s\n",
+             roll.number + 1, fos_films[film].key, exposures, when, ui_digital() ? "mode = Digital\n" : "");
+    if (!log_append(roll.number + 1, head)) return 0;
+    snprintf(roll.loaded_at, sizeof(roll.loaded_at), "%s", when);
+    end_due = 0;
     roll.loaded = 1;
     roll.number++;
     roll.film = film;
@@ -200,12 +227,8 @@ static void load_roll(int film, int exposures)
     roll.shot = 0;
     roll.nrecent = 0;
     need_wind = 0;
-    web_clock(roll.loaded_at, sizeof(roll.loaded_at), 1);
-    char head[200];
-    snprintf(head, sizeof(head), "# ML film mode roll log (filmroll module)\nroll = %03d\nfilm = %s\nexposures = %d\nloaded = %s:00\n\n",
-             roll.number, fos_films[film].key, exposures, roll.loaded_at);
-    log_append(head);
     web_event(EV_LOADED, film, exposures);
+    return 1;
 }
 
 static void rewind_roll()
@@ -216,7 +239,7 @@ static void rewind_roll()
         char line[96], when[20];
         web_clock(when, sizeof(when), 1);
         snprintf(line, sizeof(line), "\n# rewound %s after %d of %d frames\n", when, roll.shot, roll.exposures);
-        log_append(line);
+        log_append(roll.number, line);
     }
     roll.loaded = 0;
     web_event(EV_REWOUND, 0, 0);
@@ -224,7 +247,16 @@ static void rewind_roll()
 
 int fos_port_action(int a, int x, int y)
 {
-    if (a == FA_LOAD) load_roll(x, fos_exposure_choices[y]);
+    if (a == FA_RETRY_LOG)
+    {
+        if (settings[FS_LOG_ERROR]) settings[FS_LOG_ERROR] = !log_shot();
+        return !settings[FS_LOG_ERROR];
+    }
+    if (settings[FS_LOG_ERROR] && (a == FA_LOAD || a == FA_NEXT_BATCH)) return 0;
+    if (a == FA_LOAD) return load_roll(x, fos_exposure_choices[y]);
+    if (a == FA_NEXT_BATCH)
+        return ui_digital() && roll.loaded && roll.number == x && roll.shot > 0 &&
+               (!y || y == roll.shot) && load_roll(roll.film, FOS_BATCH_FRAMES);
     if (a == FA_REWIND) rewind_roll();
     if (a == FA_BUSY) web_event(EV_DEVELOPING, x, 0);
     return 1;
@@ -244,37 +276,47 @@ const char *fos_port_lens_name() { return "EF-M 22mm f/2 STM"; }
 #define MFILM_VERSION "web"
 #endif
 const char *fos_port_version() { return MFILM_VERSION; }
+const char *fos_port_build() { return MFILM_BUILD_ID; }
 
 /* ---------------------------------------------------------------- the shutter */
 
-#define FINISHED (roll.loaded && roll.shot >= roll.exposures)
+#define FINISHED (!ui_digital() && roll.loaded && roll.shot >= roll.exposures)
 
 /* the file number the next frame gets, 0 if the shutter can't fire now
  * (no roll, the roll finished) */
 EXPORT("web_shot_begin") int web_shot_begin()
 {
-    if (ui_running || !roll.loaded || FINISHED) return 0;
+    if (ui_running || !roll.loaded || FINISHED || settings[FS_LOG_ERROR] || file_no >= 9999) return 0;
+    if (ui_digital() && roll.shot >= roll.exposures && roll.number >= 999) return 0;
     return file_no + 1;
 }
 
 /* the page has written IMG_nnnn.CR2: the frame goes in the roll's log */
 EXPORT("web_shot_end") void web_shot_end()
 {
+    /* Advance only once the page has actually captured the next frame. */
     file_no++;
+    web_clock(shot_time, sizeof(shot_time), 1);
+    fos_format_fstop(shot_aperture, sizeof(shot_aperture), settings[FS_FSTOP]);
+    settings[FS_LOG_ERROR] = !log_shot();
+}
+
+/* A retry must use the original time, aperture and file number. */
+static int log_shot()
+{
+    if (ui_digital() && roll.shot >= roll.exposures && !load_roll(roll.film, FOS_BATCH_FRAMES)) return 0;
+    char line[112];
+    snprintf(line, sizeof(line), "%d  IMG_%04d.CR2  %s:00  f/%s\n", roll.shot + 1, file_no, shot_time, shot_aperture);
+    if (!log_append(roll.number, line)) return 0;
     roll.shot++;
-    char when[20], aperture[8], line[112];
-    web_clock(when, sizeof(when), 1);
-    fos_format_fstop(aperture, sizeof(aperture), settings[FS_FSTOP]);
-    snprintf(line, sizeof(line), "%d  IMG_%04d.CR2  %s:00  f/%s\n", roll.shot, file_no, when, aperture);
-    log_append(line);
 
     memmove(&roll.recent[1], &roll.recent[0], sizeof(roll.recent[0]) * (FOS_RECENT - 1));
     roll.recent[0].no = roll.shot;
-    web_clock(roll.recent[0].time, sizeof(roll.recent[0].time), 0);
-    fos_copy(roll.recent[0].fstop, sizeof(roll.recent[0].fstop), aperture, 5);
+    fos_copy(roll.recent[0].time, sizeof(roll.recent[0].time), shot_time + 11, 5);
+    fos_copy(roll.recent[0].fstop, sizeof(roll.recent[0].fstop), shot_aperture, 5);
     if (roll.nrecent < FOS_RECENT) roll.nrecent++;
 
-    if (settings[FS_WIND]) need_wind = 1;
+    if (!ui_digital() && settings[FS_WIND]) need_wind = 1;
     leds_until = web_now() + 1500;
     web_event(EV_SHOT, roll.shot, roll.exposures);
     if (FINISHED)
@@ -282,6 +324,7 @@ EXPORT("web_shot_end") void web_shot_end()
         end_due = web_now() + 1200;
         web_event(EV_FINISHED, 0, 0);
     }
+    return 1;
 }
 
 /* half-press: the LEDs light, and the film OS closes as on the camera */
@@ -294,9 +337,13 @@ EXPORT("web_half") void web_half(int down)
 /* the page asks for a screen (its own buttons, the guide) */
 EXPORT("web_open") void web_open(int open) { if (!ui_running) open_req = open; }
 
+EXPORT("web_log_error")      int web_log_error() { return settings[FS_LOG_ERROR]; }
+EXPORT("web_roll_number")    int web_roll_number() { return roll.number; }
+EXPORT("web_digital")        int web_digital() { return ui_digital(); }
 EXPORT("web_roll_shot")      int web_roll_shot() { return roll.shot; }
 EXPORT("web_roll_exposures") int web_roll_exposures() { return roll.loaded ? roll.exposures : 0; }
 EXPORT("web_roll_film")      const char *web_roll_film() { return roll.loaded ? fos_films[roll.film].key : ""; }
+EXPORT("web_ui_ready")       int web_ui_ready() { return ui_running && ui_settled(); }
 EXPORT("web_ui_running")     int web_ui_running() { return ui_running; }
 
 /* ---------------------------------------------------------------- LiveView */
@@ -361,7 +408,8 @@ static void hud_draw(int now)
         }
         static const char *speeds[] = { "60", "125", "250", "500" };
         snprintf(h.shutter, sizeof(h.shutter), "%s", speeds[fos_clamp(settings[FS_FSTOP] / 4, 0, 3)]);
-        h.frame = roll.shot + 1;
+        h.digital = ui_digital();
+        h.frame = h.digital ? roll.shot : roll.shot + 1;
         h.exposures = roll.exposures;
         h.finished = FINISHED;
         h.need_wind = need_wind;

@@ -142,6 +142,7 @@ enum
     FS_LIGHT, FS_THEME, FS_PLATE_FONT, FS_PLATE_INK, FS_PLATE_BATT, FS_PLATE_METER, FS_PLATE_STRIP, FS_PLATE_HINTS,
     FS_LV_LIGHT, FS_PLATE_LIGHT, FS_LV_FONT, FS_LV_THEME, FS_PLATE_THEME,
     FS_LOG_ERROR,       /* read only: capture needs a retry */
+    FS_FAVORITES,       /* pinned film IDs, packed like FS_RECENT, in pin order */
     FS_COUNT
 };
 #define FOS_SCR_STEPS 6
@@ -164,12 +165,13 @@ enum
     FA_CANON_MENU,      /* leave and open Canon's menu */
     FA_BUSY,            /* a = 1: long work (developing) begins, keep the camera awake; 0: done */
     FA_DIM,             /* a = 1: the screen's backlight to its lowest while the camera works by itself; 0: back */
-    FA_NEXT_BATCH,      /* start another Digital batch with the same stock */
+    FA_NEXT_BATCH,      /* a = batch, b = confirmed frame count (0 to omit). Returns 1 on success. */
     FA_RETRY_LOG,
 };
 
 /* the films loaded last (FS_RECENT), newest first */
 #define FOS_NRECENT 4
+#define FOS_NFAVORITES 4
 
 #define FOS_RECENT 5
 struct fos_roll
@@ -225,6 +227,8 @@ void fos_port_clock(char *buf, int size);   /* "14:32" */
 int  fos_port_lens_manual();
 const char *fos_port_lens_name();
 const char *fos_port_version();
+const char *fos_port_build();
+int fos_port_mode_count();
 const char *fos_port_model();               /* "Canon EOS M": the camera it runs on */
 /* the battery, 0..100, or -1 if the camera doesn't say. *exact is 1 where the
  * battery reports its charge in percent (the LP-E6 cameras: 60D, 6D, 70D, 5D
