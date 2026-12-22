@@ -240,14 +240,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write             # the release
-      actions: write              # pages.yml, run again for the new zips
     steps:
       - uses: actions/checkout@v4
       - name: The tag is the VERSION file's
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          tag="${{ inputs.tag || github.ref_name }}"
           want="v$(tr -d ' \r\n' < VERSION)"
-          [ "$tag" = "$want" ] || { echo "tag $tag but VERSION says $want: change one of them"; exit 1; }
+          [ "$TAG" = "$want" ] || { echo "tag $TAG but VERSION says $want: change one of them"; exit 1; }
       - uses: actions/download-artifact@v4
         with:
           pattern: M-Film-*             # the cameras' zips and the tables; not the test-... builds
@@ -287,9 +287,11 @@ jobs:
             The colour tables of 53 films are adapted from film emulation tables by Pat David, and those of 9 are derived
             from spektrafilm by Andrea Volpato; both are licensed CC BY-SA 4.0, not GPL-2.0: THIRD_PARTY.txt in every zip
             says which, what was changed and what you may do.
-      # mfilm.app's install page serves the newest release's zips from the site itself (pages.yml, dl/).
-      # A release made with GITHUB_TOKEN doesn't start other workflows, but a workflow_dispatch does.
-      - name: Publish the new zips on mfilm.app
+      # GITHUB_TOKEN releases don't emit a workflow-triggering release event.
+      - name: Queue the FilmwërkEOS simulator for this release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run pages.yml -R "$GITHUB_REPOSITORY" --ref main
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=filmwerk-release \
+            -f "client_payload[tag]=$TAG" -f "client_payload[sha]=$GITHUB_SHA"

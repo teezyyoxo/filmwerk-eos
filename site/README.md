@@ -6,7 +6,19 @@ The site credits @teezyyoxo, HNGSeries for the original M-Film, Magic Lantern, a
 
 ## Publishing
 
-The [Pages workflow](../.github/workflows/pages.yml) tests relevant changes. To publish the verified site, run **FilmwërkEOS web preview** on **main** with **Publish the verified preview to Pages** selected. Pages uses GitHub Actions. The project path is `/filmwerk-eos/`. Keep asset URLs relative to that path.
+### Stable releases
+
+Starting with **0.3.3**, publishing the latest stable GitHub Release automatically updates [the simulator](https://teezyyoxo.github.io/filmwerk-eos/) after its checks pass. The tag must match `VERSION` (for example, `0.3.3` or `v0.3.3`). Keep the [Pages workflow](../.github/workflows/pages.yml) in the release commit. Relevant pushes to main and pull requests run checks only. Drafts, prereleases and bare tags do not publish the simulator.
+
+The release event sends the tag and commit to the Pages workflow on `main`, the branch allowed to deploy. The [camera workflow](../.github/workflows/camera.yml) sends the same event explicitly when it publishes with `GITHUB_TOKEN`. The build verifies the commit and version, uses the tagged sources, and checks GitHub’s latest stable tag again before deploying. A failed check leaves the previous site live. Find both runs under [Actions](https://github.com/teezyyoxo/filmwerk-eos/actions/workflows/pages.yml).
+
+### Manual previews
+
+1. Open [FilmwërkEOS web preview](https://github.com/teezyyoxo/filmwerk-eos/actions/workflows/pages.yml), select **Run workflow** and keep the workflow branch on **main**.
+2. Enter the branch, tag or full commit SHA containing the simulator to preview. Leave it blank to use main. The source must be available on GitHub.
+3. Leave **Publish the verified preview to Pages** unchecked for a test run. Check it to replace the public simulator after tests pass.
+
+A preview uses the same public URL until the next successful stable release or manual deployment. To switch back sooner, publish the latest compatible release tag manually. Neither action changes the camera release. Keep asset URLs relative to the project path `/filmwerk-eos/`.
 
 While main is on 0.3.2, Pages uses the [pinned 0.3.3 browser sources](https://github.com/teezyyoxo/filmwerk-eos/tree/55f5dbcab0ae659aadf6eb402b369bb6a79076d8/ml-dev/filmos) for the Digital preview. This is a browser build only. Use main for the web shell and camera releases. Once main contains the Digital UI the workflow uses those sources directly.
 

@@ -1,7 +1,10 @@
 name: FilmwërkEOS web preview
 
-# Deploy only on an explicit run from main. The camera release has its own workflow.
 on:
+  release:
+    types: [published]
+  repository_dispatch:
+    types: [filmwerk-release]
   push:
     branches: ["main"]
     # every file the site is made from (ml-dev/filmos/web/build.sh and sitedata.py read them)
@@ -14,6 +17,10 @@ on:
             ".github/workflows/pages.yml"]
   workflow_dispatch:
     inputs:
+      preview_ref:
+        description: Preview branch, tag or commit SHA (leave blank for the selected branch)
+        type: string
+        required: false
       deploy:
         description: Publish the verified preview to Pages
         type: boolean
@@ -22,30 +29,75 @@ on:
 permissions:
   contents: read
 
-# A group for each ref: a pull request's runs replace each other, but never the run on main that
-# deploys (#202). Every run that can deploy has main's ref, camera.yml's workflow_dispatch too, so
-# two deploys never run at once.
+# Keep publishing runs separate from checks, even when both run on main.
 concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: true
+  group: pages-${{ (github.event_name == 'repository_dispatch' || (inputs.deploy && github.ref == 'refs/heads/main')) && 'publish' || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
+  # Pages only accepts deployments from main. Forward a public release's
+  # immutable commit to main, even when the release tag has no "v" prefix.
+  forward-release:
+    if: github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Queue the simulator for the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=filmwerk-release \
+            -f "client_payload[tag]=$TAG" -f "client_payload[sha]=$GITHUB_SHA"
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'repository_dispatch' && format('refs/tags/{0}', github.event.client_payload.tag) || inputs.preview_ref || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      # Reuse the web-only Digital preview until those UI sources reach main.
-      # The application release and camera workflow continue to use main's VERSION.
-      - name: Select the browser UI for the 60D preview
+      - name: Verify the release tag, commit and camera version
+        if: github.event_name == 'repository_dispatch'
+        env:
+          TAG: ${{ github.event.client_payload.tag }}
+          EXPECTED_SHA: ${{ github.event.client_payload.sha }}
         run: |
-          if [ "$(cat VERSION)" = "0.3.2" ]; then
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python - <<'PY'
+          import os, pathlib, re
+          version = pathlib.Path('VERSION').read_text().strip()
+          tag = os.environ['TAG']
+          if not re.fullmatch(r'\d+\.\d+\.\d+', version) or tag not in (version, 'v' + version):
+              raise SystemExit(f'Expected a stable release matching VERSION ({version}), got {tag}')
+          if tuple(map(int, version.split('.'))) < (0, 3, 3):
+              raise SystemExit('Automatic publishing starts with 0.3.3')
+          PY
+      - name: Select simulator sources and link to the code being built
+        shell: bash
+        run: |
+          source_sha=$(git rev-parse HEAD)
+          # The original Digital preview predates the new site. Combine the two
+          # only for that preview and 0.3.2 checks. Releases use the whole tag.
+          if [[ "$GITHUB_EVENT_NAME" != repository_dispatch ]]; then
             preview=55f5dbcab0ae659aadf6eb402b369bb6a79076d8
-            git fetch --depth=1 --no-tags origin "$preview"
-            git archive "$preview" VERSION ml-dev/filmos ml-dev/tools/build_id.py | tar -x
+            if [[ "$source_sha" == "$preview" ]]; then
+              git fetch --depth=1 --no-tags origin "$GITHUB_SHA"
+              git archive "$GITHUB_SHA" site | tar -x
+            elif [[ "$(cat VERSION)" == 0.3.2 ]]; then
+              source_sha=$preview
+              git fetch --depth=1 --no-tags origin "$source_sha"
+              git archive "$source_sha" VERSION ml-dev/filmos ml-dev/tools/build_id.py | tar -x
+            fi
           fi
+          sed -i -E "s@/tree/[^/]+/ml-dev/filmos\"@/tree/$source_sha/ml-dev/filmos\"@" site/index.html
+          grep -Fq "/tree/$source_sha/ml-dev/filmos\"" site/index.html
+          echo "Simulator $(cat VERSION) from [$source_sha]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$source_sha)" >> "$GITHUB_STEP_SUMMARY"
       - name: Toolchain (clang for WebAssembly, WASI libc, Binaryen)
         run: |
           sudo apt-get update -qq
@@ -80,8 +132,9 @@ jobs:
           path: public
 
   deploy:
-    if: github.ref == 'refs/heads/main' && inputs.deploy
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.deploy))
     permissions:
+      contents: read
       pages: write
       id-token: write
     needs: build
@@ -90,5 +143,16 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Only publish the latest stable camera release
+        if: github.event_name == 'repository_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.client_payload.tag }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ "$TAG" != "$latest" ]]; then
+            echo "::error::Release $TAG is no longer the latest stable release ($latest)"
+            exit 1
+          fi
       - id: deployment
         uses: actions/deploy-pages@v4
