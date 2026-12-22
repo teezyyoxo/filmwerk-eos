@@ -5,8 +5,8 @@ import { BODIES, bodyFor, buildCamera } from './bodies.js';
 
 const cam = document.getElementById('cam');
 
-// which camera: ?camera=6d (the picker sets it), the EOS M otherwise
-const body = bodyFor(new URLSearchParams(location.search).get('camera') || 'eosm');
+// Body links override the default EOS 60D.
+const body = bodyFor(new URLSearchParams(location.search).get('camera'));
 buildCamera(cam, body);
 const picker = document.getElementById('model');
 picker.innerHTML = BODIES.map((b) => `<option value="${b.id}">${b.name}${b.short.includes('/') ? ' / ' + b.short.split(' / ')[1] : ''}</option>`).join('');
@@ -17,6 +17,7 @@ picker.addEventListener('change', () => {
   try { localStorage.setItem('mfilm.camera', bodyFor(picker.value).platform); } catch {}
   location.search = q.toString();          // a fresh camera: its own card, its own roll
 });
+document.querySelector('.model-name').textContent = body.name;
 document.title = `FilmwërkEOS · ${body.short}`;
 const screen = cam.querySelector('.screen');
 const statusEl = document.querySelector('.status');
@@ -27,7 +28,6 @@ applyLang();
 document.querySelector('.lang').addEventListener('click', () => { toggleLang(); say(lastStatus, ...lastArgs); });
 
 const live = new LiveView(screen.querySelector('.lv'), {
-  video: 'media/liveview.mp4',
   stills: ['img/samples/portra400.jpg', 'img/samples/gold200.jpg', 'img/samples/ektar100.jpg', 'img/samples/superia400.jpg'],
 });
 const camera = new Camera(screen.querySelector('.fos'), live);
@@ -62,6 +62,8 @@ stage('load');
 function rollStatus() {
   const r = camera.roll;
   if (!r) return say('st.noroll');
+  if (r.digital) return say(r.shot >= r.exposures ? 'st.nextBatch' : 'st.batch',
+    String(r.number).padStart(3, '0'), r.shot);
   if (r.shot >= r.exposures) return say('st.finished');
   say(body.dslr && !camera.lvOn ? 'st.plate' : 'st.roll', r.shot, r.exposures);
 }
@@ -70,7 +72,7 @@ camera.addEventListener('mode', (e) => {
   statusEl.classList.toggle('live', !e.detail.ui);
   if (e.detail.ui) {
     const r = camera.roll;
-    return say(camera.busy ? 'st.developing' : r && r.shot >= r.exposures ? 'st.finished' : r ? 'st.open' : 'st.menu');
+    return say(camera.busy ? 'st.developing' : r && !r.digital && r.shot >= r.exposures ? 'st.finished' : r ? 'st.open' : 'st.menu');
   }
   rollStatus();
 });
@@ -90,15 +92,15 @@ camera.addEventListener('screen', (e) => {
   if (e.detail.a >= 2) screen.classList.add('flip-' + e.detail.a);
 });
 cam.classList.toggle('lv-on', !body.dslr);
-camera.addEventListener('shot', (e) => {
+camera.addEventListener('shot', () => {
   cam.classList.add('shot-once');
-  const { a: shot, b: exposures } = e.detail;
-  say(body.dslr && !camera.lvOn ? 'st.plate' : 'st.roll', shot, exposures);
+  if (camera.roll?.digital) stage('shoot');
+  rollStatus();
 });
 camera.addEventListener('finished', () => { stage('develop'); say('st.finished'); });
 camera.addEventListener('developing', (e) => {
   statusEl.classList.toggle('work', !!e.detail.a);
-  if (e.detail.a) say('st.developing');
+  if (e.detail.a) { stage('develop'); say('st.developing'); }
   else { stage('prints'); say('st.developed'); developed = true; }
 });
 camera.addEventListener('crash', () => say('st.crash'));
@@ -179,8 +181,9 @@ camera.addEventListener('shutter', () => {
 });
 async function fire() {
   const r = await camera.fire();
-  if (r === 'noroll') { say('st.noroll'); camera.open(OPEN.SHELF); }
-  else if (r === 'locked' && camera.roll && camera.roll.shot >= camera.roll.exposures) say('st.finished');
+  if (r === 'log-error') { camera.open(OPEN.HOME); }
+  else if (r === 'noroll') { say('st.noroll'); camera.open(OPEN.SHELF); }
+  else if (r === 'locked' && camera.roll && !camera.roll.digital && camera.roll.shot >= camera.roll.exposures) say('st.finished');
   else if (r === 'locked' && !camera.ui) say('st.wind');
   return r;
 }
@@ -240,6 +243,10 @@ if (typeof WebAssembly !== 'object') {
   screen.querySelector('.loading span').textContent = T('st.nowasm');
   say('st.nowasm');
 } else camera.start(body).then(() => {
+  if (body.platform === '60D.111' && camera.ex.web_digital) {
+    for (const step of ['load', 'shoot', 'develop']) steps[step].querySelector('span').dataset.i18n = 'g.60d.' + step;
+    applyLang();
+  }
   screen.querySelector('.loading').classList.add('gone');
   say('st.menu');
 }).catch((e) => {

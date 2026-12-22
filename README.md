@@ -5,6 +5,8 @@
   <p><strong>Film-inspired photography. On your terms.</strong></p>
   <p>A customizable, analog-inspired shooting environment for Canon EOS digital cameras.<br>Built on M-Film and Magic Lantern, with traditional film workflows and a continuous Digital mode.</p>
 
+**[Try the EOS 60D simulator in your browser ↗](https://teezyyoxo.github.io/filmwerk-eos/)**
+
 [![Releases](https://img.shields.io/badge/Releases-Filmw%C3%ABrkEOS-D63333?style=for-the-badge)](https://github.com/teezyyoxo/filmwerk-eos/releases)
 [![License](https://img.shields.io/badge/License-GPL--2.0-141414?style=for-the-badge)](LICENSE)
 [![EOS 60D release](https://img.shields.io/badge/0.3.2-EOS_60D-BCBCBC?style=for-the-badge&labelColor=141414)](https://github.com/teezyyoxo/filmwerk-eos/releases/tag/0.3.2)

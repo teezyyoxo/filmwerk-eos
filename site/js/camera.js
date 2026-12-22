@@ -91,7 +91,8 @@ export class Camera extends EventTarget {
       const b = new TextEncoder().encode(body.name.slice(0, 46));
       const u8 = new Uint8Array(this.memory.buffer, this.ex.web_model(), 48);
       u8.set(b); u8[b.length] = 0;
-      this.ex.web_config(body.dslr ? 1 : 0, body.swivel ? 1 : 0, body.expsim === false ? 0 : 1);
+      this.ex.web_config(body.dslr ? 1 : 0, body.swivel ? 1 : 0, body.expsim === false ? 0 : 1,
+        body.platform === '60D.111' ? 1 : 0);
     }
     this.loadPalette();
 
@@ -166,7 +167,10 @@ export class Camera extends EventTarget {
   get roll() {
     if (!this.ex) return null;
     const exp = this.ex.web_roll_exposures();
-    return exp ? { shot: this.ex.web_roll_shot(), exposures: exp, film: this.cstr(this.ex.web_roll_film()) } : null;
+    return exp ? {
+      shot: this.ex.web_roll_shot(), exposures: exp, film: this.cstr(this.ex.web_roll_film()),
+      number: this.ex.web_roll_number?.() ?? 1, digital: !!this.ex.web_digital?.(),
+    } : null;
   }
 
   // ---------------------------------------------------------------- the shutter
@@ -193,6 +197,7 @@ export class Camera extends EventTarget {
       this.runTool(this.mkcr2, ['mkcr2', name, '--small', '--image', '/tmp/shot.pfm', '--seed', String(n)]);
       this.card.nodes.delete('tmp/shot.pfm');
       this.ex.web_shot_end();
+      if (this.ex.web_log_error?.()) return 'log-error';
       return 'shot';
     } finally {
       this.firing = false;

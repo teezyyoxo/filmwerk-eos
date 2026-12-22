@@ -1,4 +1,4 @@
-// Every camera M-Film runs on, from the back: its body, its screen, and each
+// Each simulated camera, from the back: its body, its screen, and each
 // control where it sits, in the body's own coordinates.
 // Each camera is a photo of its back (img/backs/<id>.webp, PHOTOS below, in the
 // photo's pixels): the page's buttons sit invisibly over the photo's own. Without
@@ -74,9 +74,9 @@ function pro(id, platform, name, short, o = {}) {
 }
 
 export const BODIES = [
+  mid('60d', '60D.111', 'Canon EOS 60D', '60D', { swivel: true }),
   EOSM,
   mid('6d', '6D.116', 'Canon EOS 6D', '6D'),
-  mid('60d', '60D.111', 'Canon EOS 60D', '60D', { swivel: true }),
   mid('70d', '70D.112', 'Canon EOS 70D', '70D', { swivel: true }),
   pro('5d3', '5D3.123', 'Canon EOS 5D Mark III', '5D Mark III', { q: true }),
   pro('5d2', '5D2.212', 'Canon EOS 5D Mark II', '5D Mark II'),
@@ -114,7 +114,7 @@ const PHOTOS = {
 for (const b of BODIES) if (PHOTOS[b.id]) Object.assign(b, PHOTOS[b.id], { small: false });
 
 export function bodyFor(id) {
-  return BODIES.find((b) => b.id === id) || EOSM;
+  return BODIES.find((b) => b.id === id) || BODIES[0];
 }
 
 // ---------------------------------------------------------------- drawing a DSLR

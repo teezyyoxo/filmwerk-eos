@@ -1,11 +1,7 @@
-// The sections under the camera: the films (fos/films.json), the cameras
-// (fos/cameras.json), both made by ml-dev/filmos/web/sitedata.py from FILMS.md and
-// cameras.txt; and Darkrooms' download links, from the newest Darkrooms release.
-
+// Compare film stocks using the camera’s own samples.
 import { T, currentLang as lang } from './i18n.js';
-import { latestRelease, DARKROOMS } from './releases.js';
 
-const REPO = 'https://github.com/HNGSeries/mfilm-canon-film-simulation';
+const REPO = 'https://github.com/teezyyoxo/filmwerk-eos';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // ---------------------------------------------------------------- films
@@ -116,59 +112,13 @@ addEventListener('keydown', (e) => {
   e.stopImmediatePropagation();
 }, true);
 
-// ---------------------------------------------------------------- cameras
-
-let cams = null;
-// a camera's note as cameras.txt writes it: `code`, *emphasis*, [text](TESTING.md#…) and #issue numbers
-function linkIssues(s) {
-  return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => `<a href="${/^https?:/.test(u) ? u : REPO + '/blob/main/' + u}">${t}</a>`)
-    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-    .replace(/(?<![&\w/-])#(\d+)\b(?!;)/g, `<a href="${REPO}/issues/$1">#$1</a>`);   // not &#39;, not a link's #anchor
-}
-function drawCameras() {
-  if (!cams) return;
-  document.getElementById('cam-rows').innerHTML = cams.cameras.map((c) => `
-    <tr>
-      <td><b>${esc(c.name)}</b><span class="fw-m">${esc(c.firmware)}</span></td>
-      <td>${esc(c.firmware)}</td>
-      <td><span class="st ${c.status}"><i aria-hidden="true"></i>${esc(T('cs.' + c.status))}</span></td>
-      <td class="note">${linkIssues((lang() === 'th' && c.note_th) || c.note)}</td>
-    </tr>`).join('');
-  const later = cams.later.map((c) => c.name.replace(/^Canon EOS /, '')).join(', ');
-  document.getElementById('cam-later').innerHTML = `<b>${esc(T('cams.later'))}</b> ${esc(later)}`;
-}
-
-// ---------------------------------------------------------------- Darkrooms
-
-async function darkrooms() {
-  const r = await latestRelease((tag) => tag.startsWith('app-v'), DARKROOMS);
-  if (!r) return;
-  for (const a of document.querySelectorAll('#dr-links [data-os]')) {
-    const asset = r.assets.find((x) => x.name.includes(a.dataset.os) && x.name.endsWith('.zip'));
-    if (asset) a.href = asset.browser_download_url;
-  }
-  const v = document.getElementById('dr-version');
-  v.dataset.version = r.tag.replace(/^app-v/, '');
-  v.textContent = T('dr.unsigned') + ' ' + T('dr.version', v.dataset.version);
-}
-
-// ---------------------------------------------------------------- go
-
-Promise.all([
-  fetch('fos/films.json').then((r) => r.json()),
-  fetch('fos/cameras.json').then((r) => r.json()),
-]).then(([f, c]) => {
-  shelves = f; cams = c;
-  drawTabs(); drawShelf(); pick(0); drawState(); drawCameras();
+fetch('fos/films.json').then((r) => r.json()).then((films) => {
+  shelves = films;
+  drawTabs(); drawShelf(); pick(0); drawState();
 }).catch((e) => {
-  console.warn('sections:', e);
-  grid.innerHTML = `<li class="muted">${esc(T('films.none'))} <a class="link" href="${REPO}/blob/main/FILMS.md">FILMS.md →</a></li>`;
+  console.warn('films:', e);
+  grid.innerHTML = `<li class="muted"><a class="link" href="${REPO}/blob/main/FILMS.md">${esc(T('films.none'))} →</a></li>`;
 });
-darkrooms().catch((e) => console.warn('darkrooms:', e));
 document.addEventListener('mfilm:lang', () => {
   if (shelves.length) { drawTabs(); drawState(); caption(); }
-  drawCameras();
-  const v = document.getElementById('dr-version');
-  if (v.dataset.version) v.textContent = T('dr.unsigned') + ' ' + T('dr.version', v.dataset.version);
 });

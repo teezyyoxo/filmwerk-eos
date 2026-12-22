@@ -1,10 +1,24 @@
 # FilmwërkEOS web preview
 
-The simulator uses the camera UI compiled to WebAssembly. The page links to FilmwërkEOS releases. The inherited installation guide, downloads, social accounts and donation flow belong to M-Film by HNGSeries. Darkrooms remains a separate upstream product.
+[Open the FilmwërkEOS simulator](https://teezyyoxo.github.io/filmwerk-eos/). It starts on the Canon EOS 60D. Use `?camera=eosm` to try a different layout. The menu and darkroom code run as WebAssembly. Switching models starts a new temporary card.
 
-The fork’s project-site path is `/filmwerk-eos/`. The Pages workflow builds and tests the preview on eligible changes. Publishing the fork requires a manual dispatch on `main` with `deploy` selected and GitHub Pages configured for Actions. Live deployment has not been verified.
+The site credits @teezyyoxo, HNGSeries for the original M-Film, Magic Lantern, and the film and type designers. The camera release link goes to the 60D files. The upstream installer, payment flow and downloads are excluded from the public artifact.
+
+## Publishing
+
+The [Pages workflow](../.github/workflows/pages.yml) tests relevant changes. To publish the verified site, run **FilmwërkEOS web preview** on **main** with **Publish the verified preview to Pages** selected. Pages uses GitHub Actions. The project path is `/filmwerk-eos/`. Keep asset URLs relative to that path.
+
+While main is on 0.3.2, Pages uses the [pinned 0.3.3 browser sources](https://github.com/teezyyoxo/filmwerk-eos/tree/55f5dbcab0ae659aadf6eb402b369bb6a79076d8/ml-dev/filmos) for the Digital preview. This is a browser build only. Use main for the web shell and camera releases. Once main contains the Digital UI the workflow uses those sources directly.
+
+## Digital mode in 0.3.3
+
+The default is **Canon EOS 60D**. From the shelf press Delete for Home, then INFO for Settings. Set **Film mode → Digital**. Use MENU to return to Home and open the shelf. INFO pins or unpins a film, up/down switches shelves and SET loads the film. Use Space to shoot. After 36 shots, the next exposure starts a new batch with the same stock. Open the loaded film from Home to see recent shots or develop that batch.
+
+The virtual card, pins and settings last for this page session. Reloading or switching camera models creates a fresh session. The simulator uses generated CR2s and does not test camera boot, physical card recovery or shutter timing.
 
 ## Run it here
+
+To reproduce the live 0.3.3 preview in a clean scratch copy of main at 0.3.2, first run the source selection step from the workflow. It extracts VERSION and browser build inputs into that copy. Building straight from 0.3.2 gives the earlier UI. With the matching sources in place, run
 
 ```bash
 ml-dev/filmos/web/build.sh
@@ -21,6 +35,8 @@ the films' colour tables. It fetches the Film-Luts LUTs once
 for a try on a computer that can't, with those films' colour mixed from their look.
 
 ## Does it still develop?
+
+Run `node ml-dev/filmos/web/digitaltest.mjs site` with the browser dependencies below. It checks Gold 200 on the 60D, cancellation, frame 37, development of the second batch, the switch back to Basic and mode availability on the EOS M.
 
 `ml-dev/filmos/web/pagetest.mjs` uses the built page as a visitor does, in a
 headless browser: it loads a roll of Portra 400, shoots it and develops it, and
@@ -40,38 +56,6 @@ node ml-dev/filmos/web/pagetest.mjs site
 With Chrome or Edge already on the computer, `playwright-core` and
 `MFILM_BROWSER=chrome` (or `msedge`) do without the download.
 
-## What to replace
+## Browser checks
 
-- **The cameras**: every camera M-Film runs on is in `js/bodies.js`, each a
-  photo of its back in `img/backs/<id>.webp` (`PHOTOS`): 1400 px wide, the
-  background cut away, room left above the body for the shutter button. Its
-  screen is the glass in the photo's pixels (a 4:3 screen letterboxes the
-  3:2 picture), and each control the film OS uses is a page button sitting
-  unseen over the photo's own (`.cam.photo` in `css/site.css`), lighting up
-  when pointed at or pressed. A new photo needs the screen and the buttons
-  measured again. Without a photo a body is drawn from its family's shape
-  (Rebel, 60D/70D/6D, 5D/50D; the EOS M `img/eosm-back.svg`). `web_config`
-  tells the film OS which camera it is: its name, a DSLR (top plate until the
-  LV button), a swivel screen, exposure simulation.
-- **LiveView**: `media/liveview.mp4`, a short loop, plays under the screen if
-  it is there. Without it, the stills in `img/samples/` drift by instead.
-- **Developing pace**: the browser develops far faster than the camera; the
-  film OS is held to about a second a frame (`web_dev_pace` in `web.c`).
-
-## Files
-
-- `js/camera.js` runs `fos/mfilm.wasm`: its screen onto a canvas, the keys
-  into it, the shutter. `fos_port_sleep` waits on the page through Binaryen's
-  Asyncify, so the film OS's own loop runs as on the camera.
-- `js/wasi.js` is the memory card: an in-memory file system behind the WASI
-  calls of `mfilm.wasm` and `mkcr2.wasm`. Everything shot is lost on reload.
-- `fos/tables/LOOKnn.LUT` are the films' colour tables, the same bytes as in a
-  camera's `ML/DARKROOM` (`ml-dev/filmos/tools/gentables.py`). The darkroom
-  makes none itself, so `js/camera.js` puts a film's table on the card when a
-  roll of it is loaded, and developing waits for it on a slow connection.
-- `js/liveview.js` is what the sensor sees, and the photo each frame is made from.
-- `js/download.js` is the download: camera, pay what you want (US$0–99). Over $0 it asks the Darkrooms
-  licence server (`/v1/donate`) for a Stripe Checkout page of that amount; Stripe comes back with `?thanks=1`.
-  Its camera list follows `ml-dev/cameras.txt`.
-- `install.html` / `js/install.js`: installing, step by step, for the camera picked there.
-- `js/main.js` wires the buttons, the dial, the keyboard and the guide; `js/i18n.js` has the English and Thai.
+Run `node site/tests/preview.mjs` and `node ml-dev/filmos/web/i18ntest.mjs site` for the default camera, deep links and English/Thai text. A session uses generated RAW files and the same film tables as the darkroom. The included sample stills provide the Live View scene. Browser tests cannot measure physical display latency or verify a camera installation.
