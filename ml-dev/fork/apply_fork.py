@@ -43,6 +43,30 @@ def edit(rel, old, new, marker):
     print(f"  {rel}: patched")
 
 
+# Start the existing filmhook task on the 60D once BMP, fonts and property
+# handlers exist, before config and module I/O. Leave Canon's own init alone.
+edit("src/init.c",
+     "    call_init_funcs(); // among other things, this initialises modules\n",
+     "    call_init_funcs(); // among other things, this initialises modules\n"
+     "#if defined(CONFIG_60D_111) && defined(FEATURE_FILMOS_MODULE)\n"
+     "    extern void filmboot_start(void);\n"
+     "    filmboot_start();\n"
+     "#endif\n",
+     "filmboot_start();")
+
+# A 60D can already be in Canon's AF dialog when focus_misc_task starts.
+# Poll the guard even when the dialog is closed, so it can see a fresh open.
+# Keep ML's manual-focus check and its wait for dismissal after a toggle.
+edit("src/focus.c",
+     "#ifdef CONFIG_60D\n"
+     "        if (CURRENT_GUI_MODE_2 == DLG2_FOCUS_MODE && is_manual_focus())\n",
+     "#if defined(CONFIG_60D_111) && defined(FEATURE_FILMOS_MODULE) && defined(FEATURE_TRAP_FOCUS)\n"
+     "        extern int filmboot_af_dialog(int open);\n"
+     "        if (filmboot_af_dialog(CURRENT_GUI_MODE_2 == DLG2_FOCUS_MODE) && is_manual_focus())\n"
+     "#elif defined(CONFIG_60D)\n"
+     "        if (CURRENT_GUI_MODE_2 == DLG2_FOCUS_MODE && is_manual_focus())\n",
+     "filmboot_af_dialog(")
+
 # key hook, ahead of modules so the picker owns the buttons while it is up
 edit("src/gui-common.c",
      "    if (handle_module_keys(event) == 0) return 0;\n",

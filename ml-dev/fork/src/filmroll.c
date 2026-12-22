@@ -969,6 +969,33 @@ static const uint8_t *vram_shown = 0;
 static int ui_after = 0;                /* what to do once it has let go */
 static const char *ui_left_for = 0;     /* why fos_port_abort had it leave, for the log; 0 if it left by itself */
 static int ui_last_mode_poke = 0;
+#ifdef CONFIG_60D_111
+/* The short startup animation that returns to the optical finder doesn't
+ * need Canon's menu. Only borrow an already idle, lit shooting screen. */
+static volatile int rear_boot;
+static int boot_cover;
+
+/* On an interrupted transfer, give the display back even if the UI task
+ * never got as far as film_ui_open. Only release our own startup hold. */
+static void release_boot_cover(void)
+{
+    if (!boot_cover) return;
+    boot_cover = 0;
+    if (canon_gui_front_buffer_disabled())
+        canon_gui_enable_front_buffer(!ml_shutdown_requested);
+}
+
+static int rear_idle()
+{
+    return !lv && !ml_shutdown_requested && !sensor_cleaning && CURRENT_GUI_MODE == 0 &&
+           DISPLAY_IS_ON && !film_movie_mode() && display_idle();
+}
+
+static int rear_start_ready()
+{
+    return rear_idle() && !get_halfshutter_pressed() && job_state_ready_to_take_pic();
+}
+#endif
 static int ui_last_palette = 0;
 
 enum { AFTER_APPLY = 1, AFTER_CANON_MENU = 2 };
@@ -1080,6 +1107,16 @@ static int hold_again(const char *who)
 static void film_ui_open()
 {
     NotifyBoxHide();
+#ifdef CONFIG_60D_111
+    if (rear_boot)
+    {
+        boot_cover = 0;
+        canon_gui_disable_front_buffer();
+        clrscr();
+        dbg("film os: 60D boot on shooting screen");
+        return;
+    }
+#endif
     if (lv) bmp_off();
     int on_before = DISPLAY_IS_ON, waited = 0;
     SetGUIRequestMode(GUIMODE_ML_MENU);
@@ -1112,6 +1149,24 @@ static void film_ui_open()
 
 static void film_ui_close()
 {
+#ifdef CONFIG_60D_111
+    if (rear_boot)
+    {
+        /* No GUI mode was requested. Don't dismiss a dialog that interrupted
+         * the animation or switch Canon out of playback. */
+        rear_boot = 0;
+        if (rear_idle()) clrscr();
+        palette_canon();
+        canon_handover = hud_enabled && roll_loaded && rear_idle();
+        if (canon_handover) canon_gui_disable_front_buffer();
+        else
+        {
+            vram_shown = 0;
+            canon_gui_enable_front_buffer(!ml_shutdown_requested);
+        }
+        return;
+    }
+#endif
     /* a page left at once (the shutter button, a Canon dialog) is still on
      * the screen: off it before Canon's palette comes back, or it shows in
      * Canon's colours while the GUI mode changes (#19). In LiveView bmp_off
@@ -1152,6 +1207,17 @@ static void ui_task(int open)
     ui_abort = 0;
     ui_after = 0;
     ui_left_for = 0;
+#ifdef CONFIG_60D_111
+    rear_boot = open == FOS_OPEN_BOOT_LV && !lv && hud_enabled && roll_loaded;
+    if (rear_boot && !rear_start_ready())
+    {
+        /* The shutter or a Canon dialog won the race with task creation. */
+        release_boot_cover();
+        rear_boot = 0;
+        ui_running = 0;
+        return;
+    }
+#endif
     film_ui_open();
     DBG_STATE("film os: open");
     memset(&stat_all, 0, sizeof(stat_all));
@@ -1220,6 +1286,9 @@ static void ui_overdrawn_check(int at_once);
 void fos_port_sleep(int ms)
 {
     msleep(ms);
+#ifdef CONFIG_60D_111
+    if (rear_boot && (ui_abort || !rear_idle())) return;
+#endif
     int now = get_ms_clock();
 
     /* the Canon dialog under us times out unless poked (CONFIG_MENU_TIMEOUT_FIX) */
@@ -1264,6 +1333,13 @@ int fos_port_abort()
                   get_halfshutter_pressed() ? "half-press" : !DISPLAY_IS_ON ? "display off" : 0;
     if (ui_left_for)
         return 1;
+#ifdef CONFIG_60D_111
+    if (rear_boot)
+    {
+        if (!rear_idle()) ui_left_for = "Canon dialog during startup";
+        return ui_left_for != 0;
+    }
+#endif
     /* a Canon dialog took over (low battery, card door...): give the mode
      * request time to land, then let go if Canon keeps something else up */
     static int mismatch_since = 0;
@@ -1980,8 +2056,12 @@ static int hud_visible()
  * settings display, and the top plate (fos_hud_plate) goes over it */
 static int plate_visible()
 {
+#ifdef CONFIG_60D_111
+    return hud_enabled && roll_loaded && !ui_running && rear_idle();
+#else
     return !FOS_LV_ONLY && hud_enabled && roll_loaded && !lv && display_is_on() && display_idle()
         && !film_movie_mode() && !ui_running;
+#endif
 }
 
 /* Magic Lantern's own LiveView overlays never draw: the film OS (or
@@ -2200,6 +2280,9 @@ static int plate_overdrawn()
      * between hud_steps calls hud_step, whose own check would otherwise find
      * the same rows again, count them twice and read the screen twice */
     if (!plate_on_screen || hud_dirty || hud_stale) return 0;
+#ifdef CONFIG_60D_111
+    if (!plate_visible()) return 0;
+#endif
     uint8_t *vram = bmp_vram();
     int y0, y1;
     if (!vram || !overdrawn(&check, vram, stale, &y0, &y1)) return 0;
@@ -2257,6 +2340,32 @@ static void hud_clear()
     hud_all_stale();
 }
 
+#ifdef CONFIG_60D_111
+/* A burst can cost several holds. Keep the four-attempt limit but allow
+ * recovery after the window expires. Don't change the menu/LV watchdog. */
+static uint32_t rear_window;
+static int rear_attempts;
+
+static int rear_retry_ready()
+{
+    return rear_attempts < 4 || (uint32_t)get_ms_clock() - rear_window >= 3000u;
+}
+
+static int rear_reclaim()
+{
+    if (!rear_retry_ready() || !plate_visible()) return 0;
+    uint32_t now = get_ms_clock();
+    if (!rear_attempts || now - rear_window >= 3000u)
+    {
+        rear_window = now;
+        rear_attempts = 0;
+    }
+    rear_attempts++;
+    canon_gui_disable_front_buffer();
+    return 1;
+}
+#endif
+
 /* one HUD refresh; called from the main loop */
 static void hud_step()
 {
@@ -2268,10 +2377,18 @@ static void hud_step()
 
     int plate = plate_visible();
     int visible = hud_visible() || plate;
+#ifdef CONFIG_60D_111
+    int recovered = 0;
+#endif
     if (visible * 2 + plate != was_visible)
     {
-        dbg("hud: visible %d plate %d (enabled %d roll %d lv %d movie %d ui %d)",
-            visible, plate, hud_enabled, roll_loaded, lv, film_movie_mode(), ui_running);
+#ifdef CONFIG_60D_111
+        /* File I/O on the wake path delays the first redraw. Log it below. */
+        if (plate) { hud_dirty = 1; recovered = 1; }
+        else
+#endif
+            dbg("hud: visible %d plate %d (enabled %d roll %d lv %d movie %d ui %d)",
+                visible, plate, hud_enabled, roll_loaded, lv, film_movie_mode(), ui_running);
         was_visible = visible * 2 + plate;
         hud_all_stale();                    /* someone else's screen was there */
     }
@@ -2296,7 +2413,10 @@ static void hud_step()
     {
         canon_handover = 0;
         canon_held = 1;
-        dbg("hud: Canon's screen still held from the film OS");
+#ifdef CONFIG_60D_111
+        if (!plate)
+#endif
+            dbg("hud: Canon's screen still held from the film OS");
     }
     if (visible && HUD_HOLDS)
     {
@@ -2308,15 +2428,26 @@ static void hud_step()
             canon_held = 1;
             hud_all_stale();
             hud_dirty = 1;
-            dbg("hud: Canon's screen held");
+#ifdef CONFIG_60D_111
+            if (!plate)
+#endif
+                dbg("hud: Canon's screen held");
         }
-        else if (!canon_gui_front_buffer_disabled() && hold_again("hud"))
+        else if (!canon_gui_front_buffer_disabled() &&
+#ifdef CONFIG_60D_111
+                 (plate ? rear_reclaim() : hold_again("hud")))
+#else
+                 hold_again("hud"))
+#endif
         {
             /* Canon let go of the hold by itself, and would draw over ours
              * from now on (#64): taken again, and all of ours put back. On a
              * camera that never keeps it (#73) the overdraw check alone puts
              * back what Canon draws, as on 0.1.5. */
             if (!plate) hud_wipe_around();
+#ifdef CONFIG_60D_111
+            if (plate) { hud_dirty = 1; recovered = 2; }
+#endif
             hud_all_stale();
             hud_stale = 1;
             hud_dirty |= FOS_LV_ONLY;       /* drawn straight onto the screen there */
@@ -2360,8 +2491,15 @@ static void hud_step()
     if (plate_drawn && !plate)
     {
 #if !FOS_LV_ONLY
-        uint8_t *vram = bmp_vram();
-        if (vram && display_idle() && !ui_running) fos_hud_plate_clear(vram, BMPPITCH, &hud_pal);
+        /* The 60D reports idle while the LCD is off during capture. Keep
+         * the last plate intact until its replacement is ready to draw. */
+#ifdef CONFIG_60D_111
+        if (DISPLAY_IS_ON && !ml_shutdown_requested)
+#endif
+        {
+            uint8_t *vram = bmp_vram();
+            if (vram && display_idle() && !ui_running) fos_hud_plate_clear(vram, BMPPITCH, &hud_pal);
+        }
 #endif
         plate_drawn = 0;
 #if !FOS_LV_ONLY
@@ -2424,12 +2562,44 @@ static void hud_step()
         last_sig = sig;
         if (all || FOS_LV_ONLY) last_all = now;     /* the EOS M draws all of it each time */
         hud_draw(lit, blink, plate, all, !changed);
+#ifdef CONFIG_60D_111
+        if (recovered)
+            dbg("hud: 60D plate %s, held %d, job %d", recovered == 2 ? "reclaimed" : "visible",
+                canon_gui_front_buffer_disabled(), lens_info.job_state);
+#endif
         plate_drawn = plate;
 #if !FOS_LV_ONLY
         plate_on_screen = plate;
 #endif
     }
 }
+
+#ifdef CONFIG_60D_111
+/* The field log shows Canon repainting ~400 ms AFTER the LCD wakes.
+ * Probe only the hold and buffer between normal 50 ms checks. Keep the
+ * usual cadence for capture polling, metering and scanning all LCD rows. */
+static void rear_wait()
+{
+    uint32_t start = get_ms_clock();
+    if (ui_running || lv || !roll_loaded || !hud_enabled || ml_shutdown_requested ||
+        (!canon_handover && start - (uint32_t)last_shot_ms >= 2500u))
+    {
+        msleep(50);
+        return;
+    }
+    do
+    {
+        msleep(10);
+        if (ui_running || lv || ml_shutdown_requested) return;
+        if (!plate_visible()) continue;
+        uint8_t *vram = bmp_vram();
+        if (!vram) continue;
+        if (band && vram != vram_shown) hud_dirty = 1;
+        if (!plate_on_screen || hud_dirty || (!canon_gui_front_buffer_disabled() && rear_retry_ready()))
+            hud_step();
+    } while ((uint32_t)get_ms_clock() - start < 50u);
+}
+#endif
 
 /* ---------------------------------------------------------------- keys */
 
@@ -2680,6 +2850,28 @@ static void load_films()
 /* the film OS is the camera's start screen */
 static void startup_task()
 {
+    int shelf = !(DIGITAL && roll_loaded) && (startup_picker == 2 || (startup_picker == 1 && !ROLL_IN_PROGRESS));
+#if defined(CONFIG_60D_111) && defined(MODULE)
+    int animate = !lv && !film_movie_mode() && !shelf && boot_anim && startup_picker &&
+                  hud_enabled && roll_loaded && !ui_running && fos_fonts_ready();
+    int sweep, wake;
+    int cover = filmboot_finish(animate, &sweep, &wake);
+    dbg("60D boot: cover %d, sweep %d, wake %d, animate %d",
+        cover, sweep, wake, animate);
+    if (animate && cover < 0) return;
+    if (cover > 0)
+    {
+        boot_cover = 1;
+        if (!animate || !rear_start_ready() || ui_running)
+        {
+            release_boot_cover();
+            return;
+        }
+        open_ui(FOS_OPEN_BOOT_LV);
+        if (!ui_running) release_boot_cover();
+        return;
+    }
+#endif
     /* Direct startup never requests Canon's menu GUI mode. The regular
      * shooting loop draws the HUD when its display becomes ready. */
     if (startup_picker == FOS_START_DIRECT) return;
@@ -2692,7 +2884,10 @@ static void startup_task()
             DBG_STATE("startup waiting");
         msleep(100);
     }
-    msleep(300);
+#ifdef CONFIG_60D_111
+    if (!rear_start_ready())
+#endif
+        msleep(300);
 
     DBG_STATE("startup check");
     if (!ml_started || !shooting_screen())
@@ -2700,7 +2895,6 @@ static void startup_task()
         dbg("startup: not on the shooting screen, film OS skipped");
         return;
     }
-    int shelf = !(DIGITAL && roll_loaded) && (startup_picker == 2 || (startup_picker == 1 && !ROLL_IN_PROGRESS));
     if (boot_anim && startup_picker)
         open_ui(shelf ? FOS_OPEN_BOOT : FOS_OPEN_BOOT_LV);
     else if (shelf)
@@ -2733,12 +2927,26 @@ static void filmroll_task()
     give_semaphore(capture_lock);
 #endif
     startup_task();
+#ifdef CONFIG_60D_111
+    /* Direct start or no animation: get the plate up before picture style,
+     * white balance and ISO changes block this task for several hundred ms. */
+    if (!ui_running && rear_start_ready() && plate_visible()) hud_step();
+#endif
     if (DIGITAL && roll_loaded && !film_movie_mode()) apply_film(roll_film);
     film_capture_check();
 
     int last_alive = 0;
     TASK_LOOP
     {
+#if defined(CONFIG_60D_111) && defined(MODULE)
+        /* The startup UI runs in a separate task. Never wait on it here. */
+        static int startup_pending = 1;
+        if (startup_pending && !ui_running)
+        {
+            filmboot_ready();
+            startup_pending = 0;
+        }
+#endif
         take_semaphore(capture_lock, 0);
         poll_frames();
         give_semaphore(capture_lock);
@@ -2773,7 +2981,11 @@ static void filmroll_task()
                 roll_number, roll_loaded, frames_shot, roll_exposures, last_file_number);
             last_alive = now;
         }
+#ifdef CONFIG_60D_111
+        rear_wait();
+#else
         msleep(50);
+#endif
     }
 }
 

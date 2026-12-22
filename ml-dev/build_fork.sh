@@ -6,7 +6,8 @@
 #   build_fork.sh 650D.104        another camera -> ml-dev/out/fork-650D.104/
 #
 # The film OS is a module on every camera (ML/modules/filmos.mo, loaded after
-# boot): autoexec.bin keeps only Magic Lantern and three hooks, so it takes
+# boot): autoexec.bin keeps Magic Lantern, three hooks and the early 60D
+# cleaning display. It takes
 # about as much of the camera's memory at power on as Magic Lantern alone
 # (MEMORY.md). For trying things, not for release:
 #   build_fork.sh 6D.116 --built-in

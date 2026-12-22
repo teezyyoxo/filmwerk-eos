@@ -1,6 +1,6 @@
 # Digital mode on the Canon EOS 60D
 
-The 0.3.1 development source targets **60D.111**, the EOS 60D running Canon firmware **1.1.1**. Basic remains the default. The Digital option appears in **Settings → Film mode**.
+FilmwërkEOS 0.3.2 targets **60D.111**, the EOS 60D running Canon firmware **1.1.1**. Basic remains the default. The Digital option appears in **Settings → Film mode**.
 
 ## Shooting and development
 
@@ -15,9 +15,31 @@ In Settings, **Menu appearance** controls the M-Film pages and **Live View appea
 
 For the quickest return to a loaded film, choose **Advanced → Start screen → Direct to camera** (formerly Off). On the next power-up the module skips its startup UI and begins normal shooting as soon as it is ready. Canon controls the LCD before Magic Lantern and the M-Film module load.
 
+### Checking the 0.3.2 display update
+
+Back up the complete working card and keep it intact. For the [0.3.2 release](https://github.com/teezyyoxo/filmwerk-eos/releases/tag/0.3.2), read `README-60D.txt` in the full card ZIP. On a clean, already bootable spare, copy `autoexec.bin` and the entire `ML` folder together. Return to the original card to roll back.
+
+The smaller developer test ZIP assumes a duplicate card with the font, film data and module settings already present. Only on that duplicate, replace all three startup files together from the same test ZIP.
+
+- `autoexec.bin`
+- `ML/modules/60D_111.sym`
+- `ML/modules/filmos.mo`
+
+Keep automatic cleaning enabled. Use the optical finder, load a Digital film, enable the rear shooting display and startup animation, and leave **Direct to camera** off. Power up with the LCD open and facing you. Let cleaning finish without touching the shutter.
+
+The new boot code covers the first idle shooting screen it can access. A white sensor symbol and “Sensor cleaning” appear on black while Canon reports cleaning. If cleaning has already finished, the screen stays black until the animation. The animation hands off to the Filmwërk shooting display. Canon can still draw before Magic Lantern initializes. If the LCD was switched off with INFO before shutdown, the code leaves it dark through cleaning and requests one wake for the animation. The interactive shelf still uses Canon’s menu mode.
+
+With **Advanced → Debug log** enabled, find `60D boot: cover` in `ML/FILMROLL.LOG`. A cover value of 1 means the animation inherited the screen, 0 means normal startup, and −1 means the cover was interrupted or timed out. A sweep value of 2 means the indicator was drawn, 1 means cleaning was detected without drawing it, and 0 means no cleaning signal was observed. A wake value of 1 means a wake was requested.
+
+Compare a cold start with the animation and a separate start using **Direct to camera**, which skips the animation. Try a single shot and a short burst through the optical finder. Check for a flash of Canon’s settings as the LCD wakes and again about half a second later. The log records `60D plate visible` and `60D plate reclaimed`. Check MENU, Q, INFO, playback, a half-press during startup, Live View and power-off.
+
+For the Trap Focus check, start in manual focus and open Canon’s AF mode dialog during power-up. Hold the dialog open through startup. Canon can interrupt the animation. There should be no Trap Focus notification or simulated half-press. Close the dialog and wait for the shooting display. A fresh AF mode dialog in manual focus should toggle Trap Focus once. Restore your previous setting after testing. The guard preserves the setting already saved on the card.
+
+If “Sensor cleaning” remains visible over the next screen, see the [illustrated 60D field report](https://github.com/teezyyoxo/filmwerk-eos/blob/0.3.2/docs/60D-display-032.md). It includes the startup details to save if the issue returns.
+
 ### Checking the branding update on the camera
 
-**Historical 0.3.0 candidate.** The following ZIP and checksums apply only to the earlier branding update. Testing the 0.3.1 recovery changes requires a new build.
+**Historical 0.3.0 candidate only.** Skip to [card layout](#card-layout-and-capture-state) if you are using 0.3.2. The older two-file procedure below is incompatible with the 0.3.2 startup changes.
 
 Use a duplicate of a working 60D.111 FilmwërkEOS/M-Film card. Verify **EOS 60D** and **Firmware Ver. 1.1.1** in Canon’s menu. The update uses the installed Magic Lantern boot files, existing film data and module settings. Its two card files are `ML/modules/filmos.mo` and `ML/data/FOSFONT.BIN`. Updating this card requires neither the firmware-update menu nor formatting.
 
@@ -101,4 +123,4 @@ From `ml-dev/filmos/sim`, run `python3 reliabilitytest.py`, `python3 digitaltest
 The camera build uses `bash ml-dev/build_fork.sh 60D.111` with the Magic Lantern revision pinned in `ml-dev/setup_wsl.sh`. The companion source archive includes the pinned checkout and the M-Film build inputs. On a Linux host with the dependencies listed in that script, create `$HOME/ml`, set `ML_SRC` to the absolute path of the extracted `magiclantern_simplified` directory and run the build script from `mfilm`. The build modifies that checkout. Redistributable camera code and separately licensed data carry their existing license texts and notices.
 
 
-For a fresh Linux 60D.111 build, package the matching module, font and notices with `python3 ml-dev/tools/package_60d_update.py ml-dev/out/fork-60D.111`. The packager verifies the archive against its inputs and prints its SHA-256 and output path. Module build timestamps can change the hash on a rebuild. The candidate hashes above identify only the December 11 build.
+For a fresh Linux 60D.111 build, create a developer update with `python3 ml-dev/tools/package_60d_update.py ml-dev/out/fork-60D.111`. It contains the matching boot file, symbols, module and notices. It assumes the card already has the correct font and film data. The packager verifies the archive against its inputs and prints its SHA-256 and output path. Build timestamps can change the hashes on a rebuild.

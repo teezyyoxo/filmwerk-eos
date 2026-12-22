@@ -3,6 +3,14 @@
 
 struct event;
 
+/* The optical startup cover is part of the 60D core, before filmos.mo loads. */
+#ifdef CONFIG_60D_111
+void filmboot_start(void);
+int filmboot_finish(int animate, int *sweep, int *wake);
+void filmboot_ready(void);
+int filmboot_af_dialog(int open);
+#endif
+
 /* button hook, called from handle_common_events_by_feature; 0 = handled */
 int handle_filmroll_keys(struct event *event);
 

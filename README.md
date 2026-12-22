@@ -7,7 +7,7 @@
 
 [![Releases](https://img.shields.io/badge/Releases-Filmw%C3%ABrkEOS-D63333?style=for-the-badge)](https://github.com/teezyyoxo/filmwerk-eos/releases)
 [![License](https://img.shields.io/badge/License-GPL--2.0-141414?style=for-the-badge)](LICENSE)
-[![Development](https://img.shields.io/badge/0.3.1-60D_development-BCBCBC?style=for-the-badge&labelColor=141414)](docs/60D-DIGITAL.md)
+[![EOS 60D release](https://img.shields.io/badge/0.3.2-EOS_60D-BCBCBC?style=for-the-badge&labelColor=141414)](https://github.com/teezyyoxo/filmwerk-eos/releases/tag/0.3.2)
 
 [![Film stocks](https://img.shields.io/badge/Film_stocks-68-141414)](FILMS.md)
 [![Shooting modes](https://img.shields.io/badge/Shooting_modes-3-D63333)](#shooting-modes)
@@ -20,7 +20,7 @@ English · [ภาษาไทย (inherited M-Film documentation)](README.th.md
 </div>
 
 > [!IMPORTANT]
-> **Development preview — 0.3.1.** Digital mode targets the EOS 60D on Canon firmware 1.1.1. This source revision improves capture recovery, file protection and Darkroom navigation. Physical validation is pending. See the [60D test guide](docs/60D-DIGITAL.md) and [validation status](#hardware-validation).
+> **[FilmwërkEOS 0.3.2](https://github.com/teezyyoxo/filmwerk-eos/releases/tag/0.3.2) is for the Canon EOS 60D with firmware 1.1.1 only.** Keep the boot file, symbol file and Film OS module from the same ZIP together. Read the [60D guide](docs/60D-DIGITAL.md#checking-the-032-display-update) and [startup display field report](docs/60D-display-032.md) before testing.
 
 ## A different way to shoot
 
@@ -184,7 +184,7 @@ Actual output dimensions depend on the sensor and camera memory. In-camera devel
 
 FilmwërkEOS is a fork, not a ground-up rewrite. The original film catalog, visual system, darkroom, camera ports and Magic Lantern integration are inherited from M-Film.
 
-| Area | M-Film 0.2.5 baseline | FilmwërkEOS 0.3.1 development |
+| Area | M-Film 0.2.5 baseline | FilmwërkEOS 0.3.2 |
 | --- | --- | --- |
 | Shooting modes | Basic, Realistic | Adds Digital on 60D.111 |
 | Roll organization | Finite film rolls | Adds automatic Digital batches |
@@ -212,13 +212,15 @@ The project aims to stay compatible with upstream changes and retain the existin
 | Actual shutter timing, burst rollover and abrupt power interruption | Physical validation pending |
 | Basic and Realistic regressions | Host coverage documented; camera regression pending |
 | Direct-to-camera startup and Canon menu access | Physical validation pending for this revision |
-| FilmwërkEOS startup, menu wordmark and embedded `ë` | Host renderer and 60D.111 module build checked. Camera startup, LCD contrast and exit to Canon await physical testing. |
+| Shooting display between exposures | A 60D tester confirmed the previous 0.3.2 module restored the Filmwërk display between shots. Retest with the new boot files. |
+| Sensor cleaning and startup animation | One 60D showed temporary ghosting and flicker during 0.3.2 testing. See the [field report](docs/60D-display-032.md). The full release ZIP still needs a camera test. |
+| FilmwërkEOS startup, menu wordmark and embedded `ë` | Home and the rear readout were photographed on a 60D. Host renderer and 60D.111 module build checked. |
 
 Build success, simulator success and physical-camera success are distinct milestones. A model listed below is not automatically certified for this fork.
 
 ### Inherited camera compatibility
 
-The following table describes the M-Film baseline. FilmwërkEOS 0.3.1 still needs hardware validation. Full historical notes and upstream issue references are available in the [original M-Film camera table](https://github.com/HNGSeries/mfilm-canon-film-simulation/blob/7aad4c6/README.md#cameras) and the local [camera catalog](ml-dev/cameras.txt).
+The following table describes the M-Film baseline. FilmwërkEOS 0.3.2 still needs hardware validation. Full historical notes and upstream issue references are available in the [original M-Film camera table](https://github.com/HNGSeries/mfilm-canon-film-simulation/blob/7aad4c6/README.md#cameras) and the local [camera catalog](ml-dev/cameras.txt).
 
 <!-- cameras:start -->
 | Camera | Canon firmware | M-Film baseline | Notes | Card files |
@@ -260,7 +262,7 @@ Package names are inherited build conventions, not a promise that downloads exis
 
 ### Updating an existing EOS 60D installation
 
-The **0.3.0 branding update** predates the 0.3.1 reliability fixes. On an existing bootable **60D.111** test card, it replaces two files, `ML/modules/filmos.mo` and `ML/data/FOSFONT.BIN`. The updated font supplies the dots over the ë. The earlier font displays “FilmwerkEOS”. Follow the [candidate verification, copy and rollback steps](docs/60D-DIGITAL.md#checking-the-branding-update-on-the-camera) for that candidate only.
+For **0.3.2**, download `filmwerk-eos-60d-111-0.3.2.zip` and read `README-60D.txt` inside. On a clean, already bootable spare, copy `autoexec.bin` and the entire `ML` folder from this ZIP. Keep the original card intact for rollback. Mixing startup files from different builds can prevent Film OS from loading.
 
 For complete package updates, follow the inherited clean-card procedure in [TESTING.md](TESTING.md) and the [upstream installation guidance](https://github.com/HNGSeries/mfilm-canon-film-simulation#updating-to-a-new-version). Finish or back up active rolls and all photographs first. Clean installations can reset settings and roll state.
 
@@ -296,6 +298,7 @@ make out/brandtest out/hudtest
 ./out/brandtest
 ./out/hudtest --verify-brand
 python3 appearancetest.py
+python3 displaytest.py
 python3 reliabilitytest.py
 python3 digitaltest.py
 ./cardtest.sh --sanitize
@@ -326,7 +329,7 @@ Keep `origin` pointed at `teezyyoxo/filmwerk-eos`. Review upstream changes in a 
 
 ### Release policy
 
-The fork inherits the 0.2.5 code baseline and currently declares `0.3.1` in [VERSION](VERSION). The intended release stream uses semantic versioning with patch releases for fixes, minor releases for compatible features and major releases for breaking changes. Treat 0.3.1 as a development version until release artifacts and physical validation are documented. Use [teezyyoxo/filmwerk-eos](https://github.com/teezyyoxo/filmwerk-eos/releases) for fork releases. Inherited version history remains credited to M-Film in [CHANGELOG.md](CHANGELOG.md).
+The fork inherits the 0.2.5 code baseline and currently declares `0.3.2` in [VERSION](VERSION). Use [FilmwërkEOS releases](https://github.com/teezyyoxo/filmwerk-eos/releases) for this fork’s camera packages and source archives. Each release describes its hardware validation limits. Inherited version history remains credited to M-Film in [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
@@ -339,7 +342,7 @@ The fork inherits the 0.2.5 code baseline and currently declares `0.3.1` in [VER
 | Compatibility | Extend independent camera validation without assuming upstream test results transfer |
 | Build automation | Camera workflow includes wordmark, HUD, theme, Digital and update-archive checks. Hosted run pending |
 | Startup | Measure Canon screen exposure; improve the post-load transition without unsafe firmware modifications |
-| Release engineering | 60D.111 module-and-font update packaged locally. Prerelease and physical sign-off pending |
+| Release engineering | Complete 60D.111 card ZIP and companion source archive. Physical validation of the full package remains open |
 
 ## Contributing and reporting issues
 

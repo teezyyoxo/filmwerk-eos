@@ -1,10 +1,21 @@
 # What's new in FilmwërkEOS and M-Film
 
-The camera side, version by version. The files for each are in the
-[releases](https://github.com/HNGSeries/mfilm-canon-film-simulation/releases); Darkrooms has
-[its own](https://github.com/HNGSeries/Darkrooms-app/releases). [ภาษาไทย](CHANGELOG.th.md)
+Download [FilmwërkEOS](https://github.com/teezyyoxo/filmwerk-eos/releases) for the EOS 60D.
+[Upstream M-Film](https://github.com/HNGSeries/mfilm-canon-film-simulation/releases)
+and [Darkrooms](https://github.com/HNGSeries/Darkrooms-app/releases) have separate releases. [ภาษาไทย](CHANGELOG.th.md)
 
-## 0.3.1 (in development)
+## 0.3.2 (EOS 60D, firmware 1.1.1)
+
+- With a Digital film loaded and the optical finder in use, the startup animation can run on the shooting screen. A sensor icon appears while Canon reports cleaning. An LCD that starts dark can stay off until the animation is ready.
+- **Direct to camera** draws the rear readout as soon as the display is ready, before reapplying Digital film settings.
+- After a shot, FilmwërkEOS keeps the last readout while the LCD sleeps and checks more often for display changes for 2.5 seconds. Recovery can resume after repeated interruptions.
+- Holding Canon’s AF mode dialog open through startup no longer triggers the Trap Focus shortcut or a simulated half-press. Close and reopen the dialog in manual focus after startup to use the shortcut. The saved setting is preserved.
+
+**Field report.** On one 60D the cleaning graphic lingered on Home and the rear readout. A power cycle cleared it. A brief flicker between Canon’s readout and the cleaning screen also stopped. The cause remains open. [See the reconstructed screens and reporting steps](docs/60D-display-032.md).
+
+Use the [complete 0.3.2 card package](https://github.com/teezyyoxo/filmwerk-eos/releases/tag/0.3.2). Keep the boot file, symbols and module together. [60D guide](docs/60D-DIGITAL.md#checking-the-032-display-update)
+
+## 0.3.1 (60D test build)
 
 - Digital capture retries a failed checkpoint without allocating a fresh batch on every poll. Home shows when logging is paused and offers a manual retry. A failed film change keeps the loaded stock and Recents intact.
 - After a restart with a stale counter, an unexpected folder change or a large jump, the 60D checks the card for actual captures and reports gaps.

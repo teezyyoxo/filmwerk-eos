@@ -98,6 +98,7 @@ jobs:
           ./out/brandtest
           ./out/hudtest --verify-brand
           python appearancetest.py
+          python displaytest.py
           python reliabilitytest.py
           python digitaltest.py
       - name: Develop the problem rolls and the broken RAWs
@@ -154,14 +155,14 @@ jobs:
           name: M-Film-camera-${{ matrix.platform }}
           path: ${{ steps.zip.outputs.zip }}
           if-no-files-found: error
-      - name: Verify the 60D branding update archive
+      - name: Verify the 60D startup test archive
         if: matrix.platform == '60D.111'
         run: python ml-dev/tools/package_60d_update.py ml-dev/out/fork-60D.111
       - uses: actions/upload-artifact@v4
         if: matrix.platform == '60D.111'
         with:
-          name: test-filmwerk-60D.111-module-update
-          path: ml-dev/out/filmwerk-eos-60d-111-*-branding-update.zip
+          name: test-filmwerk-60D.111-startup
+          path: ml-dev/out/filmwerk-eos-60d-111-*-startup-test.zip
           if-no-files-found: error
       # every film's colour table and the list of them (file, film, source, SHA-256), for the desktop
       # darkroom: the same bytes as in every zip's ML/DARKROOM, so both develop with the same tables.
