@@ -222,6 +222,8 @@ Build success, simulator success and physical-camera success are distinct milest
 
 ### Inherited camera compatibility
 
+**Automatic builds and official camera releases target the EOS 60D with Canon firmware 1.1.1 only.** The [browser simulator](https://teezyyoxo.github.io/filmwerk-eos/) keeps its full model selector. Other firmware targets are available through [manual builds](#manual-camera-builds).
+
 The following table describes the M-Film baseline. FilmwërkEOS 0.3.2 still needs hardware validation. Full historical notes and upstream issue references are available in the [original M-Film camera table](https://github.com/HNGSeries/mfilm-canon-film-simulation/blob/7aad4c6/README.md#cameras) and the local [camera catalog](ml-dev/cameras.txt).
 
 <!-- cameras:start -->
@@ -233,7 +235,7 @@ The following table describes the M-Film baseline. FilmwërkEOS 0.3.2 still need
 | EOS 5D Mark III | 1.2.3 | Working | 0.2 module unconfirmed | `mfilm-5d3-123-<version>.zip` |
 | EOS 6D | 1.1.6 | Working | Canon display may appear during writes | `mfilm-6d-116-<version>.zip` |
 | EOS 50D | 1.0.9 | Working | Latest Live View fix needs hardware confirmation | `mfilm-50d-109-<version>.zip` |
-| EOS 60D | 1.1.1 | Working | Primary fork test target | `mfilm-60d-111-<version>.zip` |
+| EOS 60D | 1.1.1 | Working | Official FilmwërkEOS target | `filmwerk-eos-60d-111-<version>.zip` |
 | EOS 70D | 1.1.2 | Working | Historical startup issue on one unit | `mfilm-70d-112-<version>.zip` |
 | EOS 100D / SL1 | 1.0.1 | Working | Module support | `mfilm-100d-101-<version>.zip` |
 | EOS 500D / T1i | 1.1.1 | Working | Display flicker/Canon write-screen caveats | `mfilm-500d-111-<version>.zip` |
@@ -281,7 +283,7 @@ Switch off, open the card door, and wait for the card activity light to stop and
 ```bash
 git clone https://github.com/teezyyoxo/filmwerk-eos.git
 cd filmwerk-eos
-git switch feature/filmwerk-branding
+git switch main
 ```
 
 The camera build uses the existing Magic Lantern checkout and pinned revision specified in [`ml-dev/setup_wsl.sh`](ml-dev/setup_wsl.sh). Follow the [porting guide](PORTING.md) and [60D build notes](docs/60D-DIGITAL.md#verification-and-build) to prepare a compatible Linux build environment. The build script modifies its Magic Lantern checkout; use a dedicated checkout, not an unrelated working tree.
@@ -289,6 +291,12 @@ The camera build uses the existing Magic Lantern checkout and pinned revision sp
 ```bash
 bash ml-dev/build_fork.sh 60D.111
 ```
+
+### Manual camera builds
+
+1. Open [FilmwërkEOS camera](https://github.com/teezyyoxo/filmwerk-eos/actions/workflows/camera.yml) and choose **Run workflow** on **main**.
+2. Pick one camera and firmware. Leave **Optional 60D release tag** blank. The `6D.116-nodark` option builds the experimental EOS 6D variant without the in-camera darkroom.
+3. Download the matching artifact from the completed run. Other cameras appear under `experimental-<target>`. Extract the outer Actions archive to find the camera ZIP. A successful build only confirms that the code compiled and packaged.
 
 ### Regression testing
 
@@ -331,7 +339,7 @@ Keep `origin` pointed at `teezyyoxo/filmwerk-eos`. Review upstream changes in a 
 
 ### Release policy
 
-The fork inherits the 0.2.5 code baseline and currently declares `0.3.2` in [VERSION](VERSION). Use [FilmwërkEOS releases](https://github.com/teezyyoxo/filmwerk-eos/releases) for this fork’s camera packages and source archives. Each release describes its hardware validation limits. Inherited version history remains credited to M-Film in [CHANGELOG.md](CHANGELOG.md).
+[FilmwërkEOS releases](https://github.com/teezyyoxo/filmwerk-eos/releases) contain the EOS 60D 1.1.1 card ZIP and its corresponding source archive. The camera workflow publishes only for a matching `vX.Y.Z` tag or an explicit 60D release run with that tag. The version must match [VERSION](VERSION). Experimental builds, test updates and standalone color tables stay in Actions. The [simulator publishing guide](site/README.md#publishing) covers releases and manual previews.
 
 ## Roadmap
 
@@ -342,7 +350,7 @@ The fork inherits the 0.2.5 code baseline and currently declares `0.3.2` in [VER
 | Brand identity | Startup animation, status bar, rear plate, About, web preview and optional brand theme implemented. Verify on the 60D LCD |
 | Embedded typography | Embedded ë, text measurement, fitting and legacy-card fallback covered by host tests |
 | Compatibility | Extend independent camera validation without assuming upstream test results transfer |
-| Build automation | Camera workflow includes wordmark, HUD, theme, Digital and update-archive checks. Hosted run pending |
+| Build automation | Automatic EOS 60D builds, manual experimental targets, and darkroom and display checks |
 | Startup | Measure Canon screen exposure; improve the post-load transition without unsafe firmware modifications |
 | Release engineering | Complete 60D.111 card ZIP and companion source archive. Physical validation of the full package remains open |
 

@@ -1,9 +1,11 @@
-"""ml-dev/cameras.txt -> the camera tables in README.md, README.th.md and TESTING.md, and the
-cameras CI builds (.github/workflows/camera.yml). Run after changing cameras.txt:
+"""Update the camera tables and the manual build menu from ml-dev/cameras.txt.
+Automatic builds and releases always target the EOS 60D. After changing the catalog:
 
     python3 ml-dev/tools/cameras.py
+    python3 ml-dev/tools/cameras.py --check-workflow 60D.111
 """
 
+import argparse
 import re
 from pathlib import Path
 
@@ -77,13 +79,49 @@ def replace(path, start, end, body):
     path.write_text(text[:a] + "\n" + body.rstrip("\n") + "\n" + text[b:], encoding="utf-8")
 
 
+def package_name(c):
+    if c["plat"] == "60D.111":
+        return "filmwerk-eos-60d-111-<version>.zip"
+    return zipname.camera(c["plat"], "<version>", c["status"])
+
+
+def manual_menu(text, built):
+    platforms = [c["plat"] for c in built]
+    platforms.remove("60D.111")
+    platforms.insert(0, "60D.111")
+    if "6D.116" in platforms:
+        platforms.append("6D.116-nodark")
+    start = "          # cameras:start\n"
+    end = "          # cameras:end\n"
+    if text.count(start) != 1 or text.count(end) != 1:
+        raise ValueError("Missing manual camera menu markers")
+    first = text.index(start) + len(start)
+    last = text.index(end, first)
+    menu = "".join(f"          - {p}\n" for p in platforms)
+    return text[:first] + menu + text[last:], platforms
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-workflow", metavar="TARGET", help="check the menu and selected build without writing files")
+    args = parser.parse_args()
     cams = sorted(cameras(), key=model_order)
+    built = [c for c in cams if c["status"] in ("working", "issues", "testing")]
+    wf = ROOT / ".github" / "workflows" / "camera.yml"
+    original = wf.read_text(encoding="utf-8")
+    updated, targets = manual_menu(original, built)
+    if args.check_workflow is not None:
+        if args.check_workflow not in targets:
+            parser.error(f"Unknown build target {args.check_workflow!r}")
+        if original != updated:
+            parser.error("Manual build menu differs from ml-dev/cameras.txt")
+        return
+
     def table(head, status, not_yet, why_text, end=".", th=False):
         rows = [head, "|---|---|---|---|---|"]
         for c in cams:
             if c["status"] in ("working", "issues", "testing", "planned"):
-                dl = f"`{zipname.camera(c['plat'], '<version>', c['status'])}`" if c["status"] in ("working", "issues", "testing") else ""
+                dl = f"`{package_name(c)}`" if c in built else ""
                 rows.append(f"| {c['name']} | {c['fw']} | {status[c['status']]} | {issue_links(c['note_th' if th else 'note'])} | {dl} |")
         # the ones Magic Lantern isn't ready on: one line, grouped by why
         why = {}
@@ -109,16 +147,11 @@ def main():
     replace(ROOT / "README.th.md", "<!-- cameras:start -->", "<!-- cameras:end -->", th)
     replace(ROOT / "README.md", "<!-- cameras:start -->", "<!-- cameras:end -->", rows)
 
-    built = [c for c in cams if c["status"] in ("working", "issues", "testing")]
     rows = ["| Camera | Canon firmware it needs | File |", "|---|---|---|"]
-    rows += [f"| {c['name']} | {c['fw']} | `{zipname.camera(c['plat'], '<version>', c['status'])}` |" for c in built]
+    rows += [f"| {c['name']} | {c['fw']} | `{package_name(c)}` |" for c in built]
     replace(ROOT / "TESTING.md", "<!-- cameras:start -->", "<!-- cameras:end -->", "\n".join(rows))
 
-    wf = ROOT / ".github" / "workflows" / "camera.yml"
-    text = wf.read_text(encoding="utf-8")
-    text = re.sub(r"(        platform: )\[[^\]]*\]( *# from ml-dev/cameras.txt)?",
-                  lambda m: m.group(1) + "[" + ", ".join(c["plat"] for c in built) + "]  # from ml-dev/cameras.txt", text, count=1)
-    wf.write_text(text, encoding="utf-8")
+    wf.write_text(updated, encoding="utf-8")
     print(f"{len(cams)} cameras: {sum(c['status'] == 'working' for c in cams)} working, {sum(c['status'] == 'issues' for c in cams)} with a problem, "
           f"{sum(c['status'] == 'testing' for c in cams)} testing")
 

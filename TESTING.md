@@ -13,8 +13,7 @@ it takes about 20 minutes, and you can always go back.
 
 ## 1. Get the files
 
-From the [latest release](../../releases/latest) (or the newest run under *Actions*), download
-`mfilm-<your camera>-<its firmware>-<version>.zip` (the version is the release's, for example `mfilm-eosm-202-0.2.5.zip`; `_BETA` at the end, as in `mfilm-eosm2-103-0.2.5_BETA.zip`, marks a camera not yet tried, or with a known problem). Up to 0.2.4 the name was `M-Film-<version>-camera-<platform>.zip` (`M-Film-0.2.4-camera-EOSM.202.zip`), and before 0.2.4 it had no version in it:
+FilmwërkEOS [official releases](https://github.com/teezyyoxo/filmwerk-eos/releases/latest) are for the Canon EOS 60D with firmware 1.1.1 only. For other models, follow the [manual build instructions](README.md#manual-camera-builds). Each experimental build is available as an Actions artifact. The table reflects the inherited M-Film targets. All non-60D builds are experimental even when the filename lacks the upstream `_BETA` suffix.
 
 <!-- cameras:start -->
 | Camera | Canon firmware it needs | File |
@@ -25,7 +24,7 @@ From the [latest release](../../releases/latest) (or the newest run under *Actio
 | Canon EOS 5D Mark III (firmware 1.2.3) | 1.2.3 | `mfilm-5d3-123-<version>.zip` |
 | Canon EOS 6D | 1.1.6 | `mfilm-6d-116-<version>.zip` |
 | Canon EOS 50D | 1.0.9 | `mfilm-50d-109-<version>.zip` |
-| Canon EOS 60D | 1.1.1 | `mfilm-60d-111-<version>.zip` |
+| Canon EOS 60D | 1.1.1 | `filmwerk-eos-60d-111-<version>.zip` |
 | Canon EOS 70D | 1.1.2 | `mfilm-70d-112-<version>.zip` |
 | Canon EOS 100D / Rebel SL1 / Kiss X7 | 1.0.1 | `mfilm-100d-101-<version>.zip` |
 | Canon EOS 500D / Rebel T1i / Kiss X3 | 1.1.1 | `mfilm-500d-111-<version>.zip` |

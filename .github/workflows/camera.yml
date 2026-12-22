@@ -1,28 +1,51 @@
-name: M-Film camera
+name: FilmwërkEOS camera
 
-# Builds the camera files (Magic Lantern + Film OS) for every camera in ml-dev/cameras.txt
-# that is "working", "issues" or "testing". (Darkrooms, the desktop program, is built in its
-# own repository.)
-#   git tag v0.1.0 && git push origin v0.1.0     builds and publishes the zips under Releases
-#                                                (the tag must match the VERSION file)
-#   Actions > "M-Film camera" > Run workflow     builds and keeps the zips as artifacts; with a
-#                                                tag in the box it publishes them as well
+# Only 60D.111 builds automatically. Manual targets are taken from the
+# catalog. Only the 60D job can supply an official release artifact.
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: Camera and firmware (other bodies are experimental builds only)
+        type: choice
+        required: true
+        default: 60D.111
+        options:
+          # cameras:start
+          - 60D.111
+          - EOSM.202
+          - 5D2.212
+          - 5D3.113
+          - 5D3.123
+          - 6D.116
+          - 50D.109
+          - 70D.112
+          - 100D.101
+          - 500D.111
+          - 550D.109
+          - 600D.102
+          - 650D.104
+          - 700D.115
+          - 1100D.105
+          - 1200D.102
+          - 1300D.110
+          - EOSM2.103
+          - 6D.116-nodark
+          # cameras:end
       tag:
-        description: "Release tag to publish the builds under (leave empty to only build)"
+        description: Optional 60D release tag (vX.Y.Z). Leave blank for a test build.
+        type: string
         required: false
         default: ""
   push:
     tags: ["v*"]
     branches: ["main"]
-    paths: ["ml-dev/**", "VERSION", ".github/workflows/camera.yml", ".github/release-darkrooms-blurb.md"]
+    paths: ["ml-dev/**", "VERSION", ".github/workflows/camera.yml"]
   pull_request:
-    paths: ["ml-dev/**", "VERSION", ".github/workflows/camera.yml", ".github/release-darkrooms-blurb.md"]
+    paths: ["ml-dev/**", "VERSION", ".github/workflows/camera.yml"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # the darkroom on the PC simulator, on a card of rolls it has to find or explain: shot as JPEG,
@@ -105,73 +128,96 @@ jobs:
         run: bash ml-dev/filmos/sim/cardtest.sh --sanitize
 
   camera:
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [EOSM.202, 5D2.212, 5D3.113, 5D3.123, 6D.116, 50D.109, 60D.111, 70D.112, 100D.101, 500D.111, 550D.109, 600D.102, 650D.104, 700D.115, 1100D.105, 1200D.102, 1300D.110, EOSM2.103]  # from ml-dev/cameras.txt
     runs-on: ubuntu-24.04
-    name: camera ${{ matrix.platform }}
+    name: camera ${{ inputs.platform || '60D.111' }}
+    env:
+      TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.platform || '60D.111' }}
+    outputs:
+      platform: ${{ steps.plan.outputs.platform }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"   # ML's module build still imports distutils (gone in 3.12)
+          python-version: "3.11"
+      - name: Check camera and release eligibility
+        id: plan
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 ml-dev/tools/cameras.py --check-workflow "$TARGET"
+          if [[ "$TARGET" != 60D.111 && ( "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$TAG" ) ]]; then
+            echo "::error::Only EOS 60D 1.1.1 can be published. Leave the tag blank for experimental builds."
+            exit 1
+          fi
+          version=$(tr -d ' \r\n' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then TAG=$GITHUB_REF_NAME; fi
+          if [[ -n "$TAG" && "$TAG" != "v$version" ]]; then
+            echo "::error::The release tag must match v$version"
+            exit 1
+          fi
+          echo "platform=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Toolchain and Magic Lantern (the commit the fork is made against)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi zip qemu-user
+          sudo apt-get install -y -qq gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi zip unzip qemu-user
           python -m pip install -q numpy scipy pillow segno docutils
           git clone -q --filter=blob:none https://github.com/reticulatedpines/magiclantern_simplified.git "$HOME/ml/magiclantern_simplified"
           git -C "$HOME/ml/magiclantern_simplified" checkout -q ed3e7c0dfacfdeaf3349dee73edf9e3621217462
           arm-none-eabi-gcc --version | head -1
-      - name: Build
-        # the film OS as a module (ML/modules/filmos.mo, loaded after boot): on every camera since 0.2
-        run: bash ml-dev/build_fork.sh ${{ matrix.platform }}
-      - name: Zip
-        id: zip
+      - name: Build the selected camera
         run: |
-          p=${{ matrix.platform }}
-          if [ "$p" = EOSM.202 ]; then d=ml-dev/out/fork; else d=ml-dev/out/fork-$p; fi
-          cp ml-dev/CAMERA-README.txt "$d/M-FILM-README.txt"
-          # the licence and the notices travel with the binaries (GPL-2.0 section 1; the credit and the
-          # CC BY-SA 4.0 notice of Pat David's tables, which 53 of the colour tables in ML/ are made from,
-          # and Film-Luts' own MIT notice; spektrafilm's licence, unchanged, and what M-Film changed, for the 9
-          # tables rendered from it, as that licence asks)
-          cp LICENSE "$d/LICENSE.txt"
-          cp THIRD_PARTY.md "$d/THIRD_PARTY.txt"
-          cp ml-dev/films/spektra/SPEKTRAFILM_LICENSE.txt "$d/SPEKTRAFILM_LICENSE.txt"
-          cp ml-dev/films/spektra/CHANGELOG.txt "$d/SPEKTRAFILM_CHANGELOG.txt"
-          # the 1300D has no ML-SETUP.FIR: it is set up from a computer with mlinstall, which its zip carries
-          if [ "$p" = 1300D.110 ]; then bash ml-dev/tools/mlinstall.sh "$d/mlinstall-for-your-computer"; fi
-          # the zip's name says which camera and firmware it's for, which M-Film it is (VERSION), so two
-          # downloads can't be mixed up, and _BETA if cameras.txt has the camera as testing or issues:
-          # mfilm-eosm-202-0.2.5.zip, mfilm-eosm2-103-0.2.5_BETA.zip (ml-dev/tools/zipname.py)
-          z=$(python ml-dev/tools/zipname.py camera "$p")
-          (cd "$d" && zip -qr "$GITHUB_WORKSPACE/$z" .)
-          ls -la "$z"
-          echo "zip=$z" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+          if [[ "$TARGET" == 6D.116-nodark ]]; then
+            bash ml-dev/build_fork.sh 6D.116 --no-darkroom
+          else
+            bash ml-dev/build_fork.sh "$TARGET"
+          fi
+      - name: Package the selected camera
+        run: bash ml-dev/tools/package_camera.sh "$TARGET"
+      - name: Upload experimental build
+        if: github.event_name == 'workflow_dispatch' && env.TARGET != '60D.111'
+        uses: actions/upload-artifact@v4
         with:
-          name: M-Film-camera-${{ matrix.platform }}
-          path: ${{ steps.zip.outputs.zip }}
+          name: experimental-${{ env.TARGET }}
+          path: ml-dev/out/experiments/*.zip
           if-no-files-found: error
-      - name: Verify the 60D startup test archive
-        if: matrix.platform == '60D.111'
-        run: python ml-dev/tools/package_60d_update.py ml-dev/out/fork-60D.111
+      - name: Verify the separate 60D test update
+        if: env.TARGET == '60D.111'
+        run: |
+          args=()
+          if python3 ml-dev/tools/package_60d_update.py --help | grep -q -- '--baseline'; then
+            baseline=filmwerk-eos-60d-111-0.3.2.zip
+            curl --fail --location --retry 3 -o "$RUNNER_TEMP/$baseline" \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/0.3.2/$baseline"
+            args=(--baseline "$RUNNER_TEMP/$baseline")
+          fi
+          python3 ml-dev/tools/package_60d_update.py ml-dev/out/fork-60D.111 "${args[@]}"
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == '60D.111'
+        if: env.TARGET == '60D.111'
         with:
-          name: test-filmwerk-60D.111-startup
-          path: ml-dev/out/filmwerk-eos-60d-111-*-startup-test.zip
+          name: test-filmwerk-60D.111-update
+          path: ml-dev/out/filmwerk-eos-60d-111-*-test.zip
           if-no-files-found: error
-      # every film's colour table and the list of them (file, film, source, SHA-256), for the desktop
-      # darkroom: the same bytes as in every zip's ML/DARKROOM, so both develop with the same tables.
-      # Made once, from the EOS M's build: the tables don't depend on the camera.
+      - name: Upload the 60D card and matching source
+        if: env.TARGET == '60D.111'
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmwerk-eos-60D.111
+          path: |
+            ml-dev/out/${{ steps.plan.outputs.version }}/filmwerk-eos-60d-111-${{ steps.plan.outputs.version }}.zip
+            ml-dev/out/${{ steps.plan.outputs.version }}/filmwerk-eos-60d-111-${{ steps.plan.outputs.version }}-source.tar.gz
+          if-no-files-found: error
+      # The tables are shared by every camera. Keep them as an Actions
+      # artifact, independent of the camera release assets.
       - name: The films' colour tables, on their own
-        if: ${{ matrix.platform == 'EOSM.202' }}
+        if: env.TARGET == '60D.111'
         run: |
           mkdir tables
-          cp ml-dev/out/fork/ML/DARKROOM/LOOK*.LUT ml-dev/out/TABLES.txt tables/
+          cp ml-dev/out/fork-60D.111/ML/DARKROOM/LOOK*.LUT ml-dev/out/TABLES.txt tables/
           cp LICENSE tables/LICENSE.txt
           cp THIRD_PARTY.md tables/THIRD_PARTY.txt
           cp ml-dev/films/spektra/SPEKTRAFILM_LICENSE.txt tables/SPEKTRAFILM_LICENSE.txt
@@ -180,118 +226,64 @@ jobs:
           (cd tables && sha256sum LOOK*.LUT > SHA256SUMS && zip -qr "$GITHUB_WORKSPACE/$z" .)
           ls -la "$z"
       - uses: actions/upload-artifact@v4
-        if: ${{ matrix.platform == 'EOSM.202' }}
+        if: env.TARGET == '60D.111'
         with:
-          name: M-Film-tables
+          name: filmwerk-colour-tables
           path: mfilm-*-tables.zip
-          if-no-files-found: error
-
-  # builds for testers, not for releases. Their artifacts are named test-..., which the release leaves out.
-  camera-test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { platform: 6D.116,   flags: --no-darkroom, suffix: -nodark }
-    runs-on: ubuntu-24.04
-    name: camera ${{ matrix.platform }}${{ matrix.suffix }} (for testing)
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"   # ML's module build still imports distutils (gone in 3.12)
-      - name: Toolchain and Magic Lantern (the commit the fork is made against)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi zip qemu-user
-          python -m pip install -q numpy scipy pillow segno docutils
-          git clone -q --filter=blob:none https://github.com/reticulatedpines/magiclantern_simplified.git "$HOME/ml/magiclantern_simplified"
-          git -C "$HOME/ml/magiclantern_simplified" checkout -q ed3e7c0dfacfdeaf3349dee73edf9e3621217462
-          arm-none-eabi-gcc --version | head -1
-      - name: Build
-        run: bash ml-dev/build_fork.sh ${{ matrix.platform }} ${{ matrix.flags }}
-      - name: Zip
-        id: zip
-        run: |
-          p=${{ matrix.platform }}
-          d=ml-dev/out/fork-$p${{ matrix.suffix }}
-          cp ml-dev/CAMERA-README.txt "$d/M-FILM-README.txt"
-          # the licence and the notices travel with the binaries (GPL-2.0 section 1; the credit and the
-          # CC BY-SA 4.0 notice of Pat David's tables, which 53 of the colour tables in ML/ are made from,
-          # and Film-Luts' own MIT notice; spektrafilm's licence, unchanged, and what M-Film changed, for the 9
-          # tables rendered from it, as that licence asks)
-          cp LICENSE "$d/LICENSE.txt"
-          cp THIRD_PARTY.md "$d/THIRD_PARTY.txt"
-          cp ml-dev/films/spektra/SPEKTRAFILM_LICENSE.txt "$d/SPEKTRAFILM_LICENSE.txt"
-          cp ml-dev/films/spektra/CHANGELOG.txt "$d/SPEKTRAFILM_CHANGELOG.txt"
-          z=$(python ml-dev/tools/zipname.py camera "$p" "${{ matrix.suffix }}")   # mfilm-6d-116-0.2.5-nodark.zip
-          (cd "$d" && zip -qr "$GITHUB_WORKSPACE/$z" .)
-          ls -la "$z"
-          echo "zip=$z" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: test-M-Film-camera-${{ matrix.platform }}${{ matrix.suffix }}
-          path: ${{ steps.zip.outputs.zip }}
           if-no-files-found: error
 
   release:
     needs: [darkroom, darkroom-sanitizers, camera]
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.tag != '' }}
-    runs-on: ubuntu-latest
+    if: >-
+      needs.camera.outputs.platform == '60D.111' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.platform == '60D.111' && inputs.tag != ''))
+    runs-on: ubuntu-24.04
     permissions:
-      contents: write             # the release
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      BASE: filmwerk-eos-60d-111-${{ needs.camera.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - name: The tag is the VERSION file's
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          want="v$(tr -d ' \r\n' < VERSION)"
-          [ "$TAG" = "$want" ] || { echo "tag $TAG but VERSION says $want: change one of them"; exit 1; }
       - uses: actions/download-artifact@v4
         with:
-          pattern: M-Film-*             # the cameras' zips and the tables; not the test-... builds
-          path: zips
-          merge-multiple: true
-      # Darkrooms in every release's notes. Its words are in their own file, so they can change without
-      # this workflow; a release without them stops here.
-      - name: Darkrooms, for the release notes
-        id: darkrooms
+          name: filmwerk-eos-60D.111
+          path: release
+      - name: Check the exact 60D release files
         run: |
-          f=.github/release-darkrooms-blurb.md
-          [ -s "$f" ] || { echo "$f is missing or empty: every release says where to get Darkrooms"; exit 1; }
-          { echo 'blurb<<END_OF_BLURB'; printf '%s\n' "$(cat "$f")"; echo 'END_OF_BLURB'; } >> "$GITHUB_OUTPUT"
+          test "$TAG" = "v${{ needs.camera.outputs.version }}"
+          test -s "release/$BASE-source.tar.gz"
+          unzip -tq "release/$BASE.zip"
+          for file in autoexec.bin ML/modules/60D_111.sym ML/modules/filmos.mo README-60D.txt SHA256SUMS; do
+            unzip -p "release/$BASE.zip" "$file" > "$RUNNER_TEMP/check"
+            test -s "$RUNNER_TEMP/check"
+          done
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          name: M-Film ${{ inputs.tag || github.ref_name }}
+          tag_name: ${{ env.TAG }}
+          name: FilmwërkEOS ${{ env.TAG }} · Canon EOS 60D
           target_commitish: ${{ github.sha }}
-          # the README's Download links go to releases/latest; Darkrooms' releases here never take it
           make_latest: true
-          files: zips/*.zip
+          fail_on_unmatched_files: true
+          files: |
+            release/${{ env.BASE }}.zip
+            release/${{ env.BASE }}-source.tar.gz
           body: |
-            **On the camera** (`mfilm-<camera>-<firmware>-<version>.zip`, with `_BETA` on the cameras not yet tried, or with a known problem): the Film OS with Magic Lantern. Unzip it onto the card
-            and run *Firmware ver.* → update once (see M-FILM-README.txt in the zip; the 1300D has no `ML-SETUP.FIR` and is
-            set up from a computer instead, with mlinstall, which its zip carries; the EOS M2's zip has no `ML-SETUP.FIR` either,
-            and for now it's for M2s that already start Magic Lantern: for both, see TESTING.md). How far testers have got on
-            each camera, and what's still wrong, is in the README's camera table: see TESTING.md before you put it
-            on a camera nobody has tried yet. Every zip has the in-camera darkroom. The film OS is a module on
-            every camera (ML/modules/filmos.mo, loaded after boot): one zip a camera.
+            **Canon EOS 60D with Canon firmware 1.1.1 only**
 
-            ${{ steps.darkrooms.outputs.blurb }}
+            Download **${{ env.BASE }}.zip** for the complete card package. Read `README-60D.txt` first.
+            Keep `autoexec.bin`, `ML/modules/60D_111.sym` and `ML/modules/filmos.mo` together from this build.
+            Back up your working card and photos before updating. The included `SHA256SUMS` lists the file hashes.
 
-            **The films' colour tables** (`mfilm-<version>-tables.zip`): every film's table as the cameras' zips carry them
-            in ML/DARKROOM, with a list of them and their checksums. Darkrooms reads the same files,
-            so both give the same colour. You don't need this zip for a camera.
+            [Changes](https://github.com/${{ github.repository }}/blob/${{ env.TAG }}/CHANGELOG.md) · [60D guide](https://github.com/${{ github.repository }}/blob/${{ env.TAG }}/docs/60D-DIGITAL.md) · [Browser simulator](https://teezyyoxo.github.io/filmwerk-eos/)
 
-            The colour tables of 53 films are adapted from film emulation tables by Pat David, and those of 9 are derived
-            from spektrafilm by Andrea Volpato; both are licensed CC BY-SA 4.0, not GPL-2.0: THIRD_PARTY.txt in every zip
-            says which, what was changed and what you may do.
+            The companion source archive contains the fork, the Magic Lantern base and the film table inputs.
+            FilmwërkEOS by @teezyyoxo builds on M-Film by HNGSeries and Magic Lantern.
+            See `THIRD_PARTY.md` for film credits and licenses, including Pat David and spektrafilm.
       # GITHUB_TOKEN releases don't emit a workflow-triggering release event.
       - name: Queue the FilmwërkEOS simulator for this release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=filmwerk-release \
             -f "client_payload[tag]=$TAG" -f "client_payload[sha]=$GITHUB_SHA"
